@@ -1,6 +1,7 @@
 // Page views. Each view returns a DOM node built from the current return in the store.
 import { store, getPath, uid } from "./store.js";
-import { h, inr, lakh, field, grid, card, listEditor, citeChips, callout, download, toast, capMeter, effectiveRegime, regimeTotals , PAN_RE } from "./ui.js";
+import { h, inr, lakh, field, grid, card, listEditor, citeChips, callout, download, toast, capMeter, effectiveRegime, regimeTotals, PAN_RE, icon } from "./ui.js";
+import { guideProgress } from "./guide.js";
 import { compareRegimes, compute, computeCgTxn, dueDate, taxYearBounds, taxYearOf, parseDate, ageCategory } from "./engine/compute.js";
 import { ACT, FINANCE_DEFAULTS, CII_DEFAULTS } from "./engine/rates.js";
 import { TOPICS, CONCORDANCE } from "./explain.js";
@@ -443,27 +444,47 @@ export function dashboard() {
         h("div", { class: "path-head" }, h("a", { href, class: "path-title" }, title), status),
         h("p", { class: "muted" }, desc),
         subs ? h("div", { class: "path-subs" }, subs.map(([k, l]) => h("a", { href: `#/${k}`, class: "btn btn-ghost btn-sm" }, l))) : null))));
-  const intro = h("div", { class: "page-head" },
-    h("h1", {}, `${person} · tax year ${ty}`),
-    h("p", { class: "sub" }, `1 April ${ty.slice(0, 4)} – 31 March ${Number(ty.slice(0, 4)) + 1}, under the Income-tax Act, 2025. Return due ${fmtDate(due)}.`),
-    !r.guide?.finished ? callout("info", h("strong", {}, r.onboarded ? "Guided setup isn't finished. " : "New here? Use the guided setup. "), "It goes section by section: upload your documents (PDF, Excel, Word or photos), check what was read, fill in what's missing, then see an overview.", " ", h("a", { class: "btn btn-primary btn-sm", href: "#/guide" }, r.guide?.at ? "Continue guided setup →" : "Start guided setup →")) : null);
-  if (!c) return h("div", {}, intro,
-    callout("info", h("strong", {}, "Private by design. "), "Everything stays in this browser on this computer – nothing is uploaded. Add more people from the person menu at the top to prepare returns for colleagues or family."),
-    card("Your path to a filed return", path),
-    card("Want to look around first?", h("div", {},
-      h("p", {}, "Load a made-up example (salaried, US RSUs, Indian funds, a new flat) to see how everything fits together."),
-      h("button", { class: "btn btn-secondary", onclick: () => { store.replace(sampleReturn(ty)); toast("Example loaded"); } }, "Load example data"))));
+  const gp = guideProgress(r);
+  const started = gp.items.some((x) => x.state !== "todo");
+  const pathCard = (href, ic, title, text, go, primary, onclick) => h(href ? "a" : "button", { class: `path-card${primary ? " primary" : ""}`, href, onclick, type: href ? null : "button", style: href ? null : "text-align:left;font:inherit;cursor:pointer" },
+    h("span", { class: "ic" }, icon(ic, 22)), h("strong", {}, title), h("span", { class: "muted" }, text), h("span", { class: "go" }, `${go} →`));
+  const hero = h("section", { class: "hero" },
+    h("div", {},
+      h("span", { class: "eyebrow" }, `Tax year ${ty}`, h("span", { class: "muted" }, "·"), `Return due ${fmtDate(due)}`),
+      h("h1", {}, ...(hasData ? [`${person === "Me" ? "Your" : `${person}'s`} return is `, h("span", { class: "hl" }, `${gp.pct}% ready`)]
+        : ["Your tax return, ", h("span", { class: "hl" }, "one section at a time")])),
+      h("p", { class: "lede" }, hasData ? "Pick up where you left off. Every figure can still be checked and changed, and both regimes are worked out as you go."
+        : "Upload Form 16, payslips, statements or even photos. The app reads them, shows where every figure came from, asks only for what's missing, and works out both regimes."),
+      h("div", { class: "trust" }, icon("lock", 18), h("span", {}, h("strong", {}, "Runs only on this computer. "), "Nothing is uploaded, shared or sent anywhere.")),
+      h("div", { class: "paths" },
+        pathCard("#/guide", "spark", r.guide?.finished ? "Guided setup (done)" : started ? "Continue guided setup" : "Guided setup",
+          "Upload documents section by section, check what was read, fill the gaps.", r.guide?.finished ? "Review" : started ? "Continue" : "Start", !r.guide?.finished),
+        pathCard(r.onboarded ? "#/salary" : "#/profile", "edit", "Fill in sections yourself", "Go straight to salary, property, capital gains and the rest.", "Open sections", !!r.guide?.finished),
+      ),
+      !hasData ? h("p", { class: "try-example" }, icon("eye", 16), "Want to look around first? ",
+        h("button", { class: "linklike", onclick: () => { store.replace(sampleReturn(ty)); toast("Example loaded"); } }, "Load a made-up example"), " (salaried, US RSUs, Indian funds, a new flat).") : null),
+    h("div", { class: "ready" },
+      h("div", { class: "ready-head" }, h("strong", {}, "Your return"), h("span", { class: "ready-pct" }, `${gp.pct}%`)),
+      h("div", { class: "ready-bar" }, h("span", { style: `width:${gp.pct}%` })),
+      h("ul", {}, gp.items.map((x) => h("li", { class: x.state },
+        h("span", { class: "tick" }, x.state === "done" ? "✓" : x.state === "skip" ? "–" : x.state === "part" ? "•" : ""),
+        h("span", {}, x.title),
+        h("span", { class: "st" }, x.state === "done" ? "Done" : x.state === "skip" ? "Not needed" : x.miss ? `${x.miss} to fill` : x.state === "part" ? "Started" : "To do"))))));
+  if (!c) return h("div", {}, hero,
+    card("Your path to a filed return", path));
   const pick = chosen(c);
   const best = c[pick].summary;
   const daysLeft = Math.ceil((parseDate(due) - new Date()) / 86400000);
   const allWarnings = dedupeWarnings([...priorYearChecks(), ...c.old.warnings, ...c.new.warnings, ...complianceWarnings()]);
-  return h("div", {}, intro,
-    h("div", { class: "cards-3" },
-      regimeCard(c, "new"), regimeCard(c, "old"),
-      card(best.payable >= 0 ? "Still to pay" : "Refund expected", h("div", {},
-        h("div", { class: `big ${best.payable >= 0 ? "neg" : "pos"}` }, inr(Math.abs(best.payable))),
-        h("p", { class: "muted" }, `${pick === "old" ? "Old" : "New"} regime, after TDS ${inr(best.credits)} and advance tax ${inr(best.advance)}.`),
-        best.interest || best.fee ? h("p", { class: "warn-text" }, `Includes interest ${inr(best.interest)}${best.fee ? ` and fee ${inr(best.fee)}` : ""}.`) : null))),
+  const stat = (lbl, val, note, cls = "") => h("div", { class: `stat ${cls}` }, h("div", { class: "lbl" }, lbl), h("div", { class: "val" }, val), h("div", { class: "note" }, note));
+  return h("div", {}, hero,
+    h("div", { class: "stats" },
+      stat("Your tax", inr(best.netTax), `${pick === "old" ? "Old" : "New"} regime${pick === c.better ? `, ${inr(c.saving)} less than the other` : ""}`, "accent"),
+      stat(best.payable >= 0 ? "Still to pay" : "Refund expected", h("span", { class: best.payable >= 0 ? "neg" : "pos" }, inr(Math.abs(best.payable))),
+        best.interest || best.fee ? `Includes interest ${inr(best.interest)}${best.fee ? ` and fee ${inr(best.fee)}` : ""}` : `After TDS ${inr(best.credits)} and advance tax ${inr(best.advance)}`),
+      stat("Taxable income", inr(best.totalIncome), `Effective rate ${(100 * best.effectiveRate).toFixed(1)}%`),
+      stat("Due date", daysLeft > 0 ? `${daysLeft} days` : "Passed", fmtDate(due))),
+    h("div", { class: "cards-2" }, regimeCard(c, "new"), regimeCard(c, "old")),
     card("Old and new regime at a glance", h("div", {}, regimeBars(c, { key: "dash" }), h("h4", {}, "Where the income comes from"), incomeMix(best)),
       { actions: h("a", { class: "btn btn-ghost btn-sm", href: "#/advice" }, "Try what-if sliders →") }),
     h("div", { class: "cards-2" },

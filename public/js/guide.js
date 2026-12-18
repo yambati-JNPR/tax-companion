@@ -2,7 +2,7 @@
 // screenshot), check what was read – each figure with the line it came from – fill in what is still missing,
 // then move on. The last step is an overview. After that the normal pages show everything for editing.
 import { store, getPath, uid } from "./store.js";
-import { h, inr, field, grid, card, callout, toast, regimeTotals, effectiveRegime, isBlank, PAN_RE, removeButton, removeEmpty, isEmptyItem } from "./ui.js";
+import { h, inr, field, grid, card, callout, toast, regimeTotals, effectiveRegime, isBlank, PAN_RE, removeButton, removeEmpty, isEmptyItem, icon } from "./ui.js";
 import { DOCS, situationsOf } from "./documents.js";
 import { extractText, csvBook, aisCheck, start, UPLOAD_ACCEPT, rsuPerq } from "./views.js";
 import { readXlsx } from "./importers/xlsx.js";
@@ -34,6 +34,22 @@ const SECTIONS = [
   { id: "ais", title: "AIS check", sub: "Your AIS or TIS from the e-filing portal, compared with everything above.", keys: [], docs: ["ais"], show: () => true },
   { id: "overview", title: "Overview", sub: "Everything in one place before you finish.", show: () => true },
 ];
+// how far along the return is: each section done / started / not needed / to do
+const HAS_DATA = {
+  about: (r) => !!r.profile.name, rent: (r) => !!num(r.salary.rent?.monthlyRent), other: (r) => Object.values(r.otherSources || {}).some(Boolean),
+  deductions: (r) => [r.deductions.s123, r.deductions.s126].some((o) => Object.values(o || {}).some(Boolean)), ais: (r) => !!r.ais?.kind,
+};
+export function guideProgress(r = R()) {
+  const items = visible(r).filter((x) => x.id !== "questions" && x.id !== "overview").map((x) => {
+    const miss = missingIn(x.id, r).length, sk = isSkipped(x.id, r);
+    const has = HAS_DATA[x.id] ? HAS_DATA[x.id](r) : (ENTRIES[x.id]?.(r) || []).some(([, , n]) => n);
+    // done: filled in with nothing required missing (whether through the guide or the normal pages)
+    const state = sk ? "skip" : (has || r.guide?.done?.[x.id]) && !miss ? "done" : has || miss < (REQUIRED[x.id]?.(r).length || 0) ? "part" : "todo";
+    return { id: x.id, title: x.title, state, miss };
+  });
+  const done = items.filter((i) => i.state === "done" || i.state === "skip").length;
+  return { items, done, total: items.length, pct: items.length ? Math.round((100 * done) / items.length) : 0 };
+}
 const visible = (r = R()) => { const s = situationsOf(r); return SECTIONS.filter((x) => x.show(s, r)); };
 
 // ------------------------------------------------------------------ state
@@ -160,8 +176,9 @@ function dropZone(sec) {
   const zone = h("label", { class: "dropzone", tabindex: 0,
     ondragover: (e) => { e.preventDefault(); zone.classList.add("over"); }, ondragleave: () => zone.classList.remove("over"),
     ondrop: (e) => { e.preventDefault(); zone.classList.remove("over"); onFiles([...e.dataTransfer.files], sec); } },
-    input, h("strong", {}, "Drop files here, or click to choose"),
-    h("span", { class: "muted" }, "PDF, Excel, CSV, Word, or a photo / screenshot. Several at once is fine. Read on this computer only."),
+    input, h("span", { class: "dz-ic" }, icon("upload", 24)), h("strong", {}, "Drop your documents here, or click to choose"),
+    h("span", { class: "muted" }, "Several at once is fine. They're read on this computer and never uploaded anywhere."),
+    h("span", { class: "formats" }, ["PDF", "Excel", "CSV", "Word", "Photo", "Screenshot"].map((f) => h("span", {}, f))),
     busy ? h("span", { class: "busy" }, `Reading ${busy} file${busy > 1 ? "s" : ""}… (the first photo takes longer)`) : null);
   return zone;
 }
@@ -375,8 +392,10 @@ export function guide() {
   const finish = () => {
     if (allMissing.length) { toast(`${allMissing.length} required field${allMissing.length > 1 ? "s are" : " is"} still empty: see the list.`); return; } store.update((x) => { x.guide = { ...(x.guide || {}), finished: true, at: "overview" }; x.onboarded = true; }); location.hash = "#/"; toast("All sections are now in the menu. Edit anything there."); };
 
-  const steps = h("ol", { class: "guide-steps" }, secs.map((x, k) => { const sk = isSkipped(x.id, r); return h("li", { class: `${k === i ? "on" : ""} ${g.done?.[x.id] ? "done" : ""} ${sk ? "skipped" : ""}` },
-    h("button", { onclick: () => setGuide({ at: x.id }), disabled: !r.onboarded && x.id !== "questions", title: sk ? "Not needed" : null }, h("span", { class: "n" }, sk ? "–" : g.done?.[x.id] ? "✓" : String(k + 1)), x.title, sk ? h("span", { class: "muted" }, " · not needed") : null)); }));
+  const prog = Object.fromEntries(guideProgress(r).items.map((x) => [x.id, x.state]));
+  const isDone = (id) => prog[id] === "done" || (id === "questions" && r.onboarded) || (!(id in prog) && g.done?.[id]);
+  const steps = h("ol", { class: "guide-steps" }, secs.map((x, k) => { const sk = isSkipped(x.id, r), dn = isDone(x.id); return h("li", { class: `${k === i ? "on" : ""} ${dn ? "done" : ""} ${sk ? "skipped" : ""}` },
+    h("button", { onclick: () => setGuide({ at: x.id }), disabled: !r.onboarded && x.id !== "questions", title: sk ? "Not needed" : null }, h("span", { class: "n" }, sk ? "–" : dn ? "✓" : String(k + 1)), x.title, sk ? h("span", { class: "muted" }, " · not needed") : null)); }));
 
   let body;
   if (sec.id === "questions") {
@@ -398,7 +417,9 @@ export function guide() {
         DETAILS[sec.id] ? DETAILS[sec.id](r) : null)));
   }
   return h("div", { class: "guide" },
-    h("aside", { class: "guide-side" }, h("div", { class: "nav-title" }, "Guided setup"), steps,
+    h("aside", { class: "guide-side" }, h("div", { class: "nav-title" }, "Guided setup"),
+      ((p) => h("div", { class: "guide-progress" }, h("small", {}, `${p.done} of ${p.total} sections done · ${p.pct}%`), h("div", { class: "ready-bar" }, h("span", { style: `width:${p.pct}%` }))))(guideProgress(r)),
+      steps,
       h("a", { class: "nav-more", href: "#/" }, "Leave the guide for now")),
     h("div", { class: "guide-main" },
       h("div", { class: "page-head" }, h("p", { class: "muted" }, `Step ${i + 1} of ${secs.length}`), h("h1", {}, sec.title), h("p", { class: "sub" }, sec.sub)),
