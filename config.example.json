@@ -1,0 +1,9 @@
+{
+  "port": 4317,
+  "pdfs": {
+    "act": "/path/to/Income-tax Act, 2025.pdf",
+    "rules2026": "/path/to/Income-tax Rules, 2026.pdf",
+    "rules1962": "/path/to/Income-tax Rules, 1962.pdf",
+    "finance": "/path/to/Finance Act.pdf"
+  }
+}

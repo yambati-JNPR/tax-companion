@@ -1,0 +1,276 @@
+// Small DOM helpers and form controls bound to the store.
+import { store, getPath, setPath, uid } from "./store.js";
+import { compareRegimes } from "./engine/compute.js";
+
+// ---------- regime context, cached for one render (store.version changes on every edit)
+let ctx = { v: -1 };
+function regimeCtx() {
+  if (ctx.v !== store.version || ctx.ret !== store.ret) {
+    let c = null;
+    try { c = compareRegimes(store.ret); } catch { /* bad input: no figures */ }
+    ctx = { v: store.version, ret: store.ret, c, savings: new Map() };
+  }
+  return ctx;
+}
+// The regime the return is computed in: the one chosen on "About the person", or the cheaper one.
+export function effectiveRegime() {
+  const r = store.ret.filing?.regime;
+  if (r === "old" || r === "new") return r;
+  return regimeCtx().c?.better || "new";
+}
+export function regimeTotals() { return regimeCtx().c; }
+// Tax saved by the amount at `path`: the full computation re-run with that field at 0, in both regimes.
+export function savingFor(path) {
+  const k = regimeCtx();
+  if (!k.c) return null;
+  if (!k.savings.has(path)) {
+    const x = structuredClone(store.ret);
+    setPath(x, path, 0);
+    let s = null;
+    try {
+      const w = compareRegimes(x);
+      s = { old: Math.round(w.old.summary.netTax - k.c.old.summary.netTax), new: Math.round(w.new.summary.netTax - k.c.new.summary.netTax) };
+    } catch { /* leave null */ }
+    k.savings.set(path, s);
+  }
+  return k.savings.get(path);
+}
+function savesLine(path, val, lim) {
+  if (!(Number(val) > 0)) return null;
+  const s = savingFor(path);
+  if (!s) return null;
+  const eff = effectiveRegime(), other = eff === "new" ? "old" : "new";
+  if (s[eff] > 0) return h("div", { class: "saves" }, `Saves ${inr(s[eff])} in tax`, s[other] > 0 && s[other] !== s[eff] ? h("span", { class: "muted" }, ` (${inr(s[other])} in the ${other} regime)`) : null);
+  if (s[other] > 0) return h("div", { class: "saves off" }, `No saving in the ${eff} regime you're on. In the ${other} regime it would save ${inr(s[other])}.`);
+  return h("div", { class: "saves off" }, lim?.shared ? "No extra saving: the shared limit is already full." : lim?.cap && Number(val) > lim.cap ? "No extra saving above the limit." : "No tax saving from this amount: there is no tax left for it to reduce.");
+}
+
+export function h(tag, attrs = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2).toLowerCase(), v);
+    else if (k === "html") el.innerHTML = v;
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of children.flat(Infinity)) {
+    if (c == null || c === false) continue;
+    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return el;
+}
+
+export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+// Indian digit grouping: 12,34,56,789
+export function inr(v, { sign = false, paise = false } = {}) {
+  const x = Number(v) || 0;
+  const neg = x < 0;
+  const abs = Math.abs(paise ? x : Math.round(x));
+  const [int, dec] = (paise ? abs.toFixed(2) : String(abs)).split(".");
+  const last3 = int.slice(-3), rest = int.slice(0, -3);
+  const grouped = (rest ? rest.replace(/\B(?=(\d{2})+(?!\d))/g, ",") + "," : "") + last3;
+  return `${neg ? "−" : sign && x > 0 ? "+" : ""}₹${grouped}${dec ? "." + dec : ""}`;
+}
+export function lakh(v) {
+  const x = Number(v) || 0;
+  if (Math.abs(x) >= 1e7) return `₹${(x / 1e7).toFixed(2)} Cr`;
+  if (Math.abs(x) >= 1e5) return `₹${(x / 1e5).toFixed(2)} L`;
+  return inr(x);
+}
+
+// ---------- citations ----------
+// "act:22(1)(b),(c); rules:279" -> [{book:'act', ref:'22(1)(b),(c)', target:'22'}, ...]
+export function parseCite(cite) {
+  if (!cite) return [];
+  const out = [];
+  for (const part of cite.split(";").map((s) => s.trim()).filter(Boolean)) {
+    const m = /^(act|rules|rules1962|finance|notified):\s*(.*)$/.exec(part);
+    if (!m) continue;
+    const book = m[1] === "rules" ? "rules2026" : m[1];
+    for (const ref of m[2].split(/,\s(?=\d|Schedule)/)) {
+      const sch = /^Schedule\s+([IVXL]+)/.exec(ref);
+      const sec = /^(\d+[A-Z]*)/.exec(ref);
+      out.push({ book, ref: ref.trim(), target: sch ? `SCH-${sch[1]}` : sec ? sec[1] : null });
+    }
+  }
+  return out;
+}
+export function citeLabel(c) {
+  if (c.book === "finance") return "Finance Act";
+  if (c.book === "notified") return "Notified";
+  if (c.target?.startsWith("SCH-")) return c.ref.replace("Schedule", "Sch.");
+  return (c.book === "act" ? "s." : c.book === "rules1962" ? "r.(1962) " : "r.") + c.ref;
+}
+// Finance Act, 2026 (Act 9 of 2026): PDF page = Gazette page
+const FA_PAGES = [[/cess|3\(15\)/i, 29], [/3\(4\)/i, 13], [/Para(graph)? F|surcharge|Part I\b/i, 86], [/./, 84]];
+const faPage = (ref) => FA_PAGES.find(([re]) => re.test(ref))[1];
+export function citeChips(cite) {
+  return parseCite(cite).map((c) =>
+    c.book === "finance"
+      ? h("a", { class: "chip", href: `/pdf/finance.pdf#page=${faPage(c.ref)}`, target: "_blank", rel: "noopener", title: `Finance Act, 2026 – ${c.ref} (opens the PDF page)` }, `FA 2026 ${c.ref.replace(/^First Schedule/, "Sch. I").replace(/Part /, "Pt ").replace(/Paragraph |Para /, "¶")}`)
+      : c.book === "notified"
+      ? h("span", { class: "chip chip-warn", title: "Value notified by the Government – not in your books. Verify in Settings." }, citeLabel(c))
+      : h("a", { class: "chip", href: `#/law/${c.book}/${encodeURIComponent(c.target)}`, "data-peek": `${c.book}|${c.target}`, title: "Open the provision" }, citeLabel(c)));
+}
+
+// ---------- form controls ----------
+function onChange(path, cast) {
+  return (e) => {
+    const t = e.target;
+    let v = t.type === "checkbox" ? t.checked : t.value;
+    if (cast === "money" || cast === "number") v = v === "" ? 0 : Number(String(v).replace(/[,₹\s]/g, ""));
+    store.update((r) => setPath(r, path, v));
+  };
+}
+
+// ---------- limits ----------
+// `limit` on a money field: a number, or { cap, tag, shared }.
+//   cap    – the most the law allows for this one field (0/null = no number to compare against)
+//   tag    – text for the badge instead of "Max ₹…" (e.g. "Part of ₹1.5 L limit")
+//   shared – the cap is shared with other fields, so the card's capMeter shows the total; no per-field warning
+const normLimit = (l) => (l == null || l === false ? null : typeof l === "number" ? { cap: l } : l);
+function limitTag(l) {
+  return h("span", { class: "limit-tag", title: "Highest amount the law allows" }, l.tag || `Max ${inr(l.cap)}`);
+}
+function limitNote(l, val) {
+  if (!l.cap || l.shared || !(Number(val) > l.cap)) return null;
+  return h("div", { class: "limit-over" }, `${inr(Number(val) - l.cap)} above the limit: only ${inr(l.cap)} counts. Keep the full figure if that is what you paid; the tool applies the cap.`);
+}
+
+// One bar for a limit several fields share, e.g. the ₹1.5 lakh s.123 basket.
+export function capMeter({ label, used, cap, cite, note }) {
+  used = Math.max(0, Number(used) || 0);
+  const pct = cap ? Math.min(100, (used / cap) * 100) : 0;
+  const over = used > cap, left = cap - used;
+  const status = over ? `${inr(used - cap)} above the limit: only ${inr(cap)} counts`
+    : left === 0 ? "Limit fully used" : `${inr(left)} more can be claimed`;
+  return h("div", { class: `cap-meter${over ? " over" : left === 0 ? " full" : ""}` },
+    h("div", { class: "cap-head" },
+      h("strong", {}, label), cite ? h("span", { class: "chips" }, citeChips(cite)) : null,
+      h("span", { class: "cap-figs" }, `${inr(used)} of ${inr(cap)}`)),
+    h("div", { class: "cap-bar", role: "meter", "aria-valuemin": 0, "aria-valuemax": cap, "aria-valuenow": Math.min(used, cap), "aria-label": label },
+      h("span", { style: `width:${pct}%` })),
+    h("div", { class: "cap-status" }, status, note ? h("span", { class: "muted" }, ` · ${note}`) : null));
+}
+
+// oldOnly: counts only in the old regime (badge; faded when the return uses the new regime).
+// saves: show the tax this amount saves, from a full re-computation.
+export const isBlank = (v, type) => v == null || v === "" || ((type === "money" || type === "number") && !Number(v));
+export const PAN_RE = /^[A-Z]{5}\d{4}[A-Z]$/;
+// required: true, or a function (value) => error text | "" for a custom check (e.g. the PAN format)
+export function field({ path, label, type = "money", help, cite, options, placeholder, min, step, readonly, base, limit, oldOnly, saves, required }) {
+  const lim = type === "money" ? normLimit(limit) : null;
+  const root = base || store.ret;
+  const val = getPath(root, path);
+  const id = "f-" + path.replace(/\./g, "-");
+  let input;
+  if (type === "select") {
+    input = h("select", { id, onchange: onChange(path) },
+      options.map(([v, l]) => h("option", { value: v, selected: String(val ?? "") === String(v) }, l)));
+  } else if (type === "bool") {
+    input = h("input", { id, type: "checkbox", checked: !!val, onchange: onChange(path) });
+  } else if (type === "textarea") {
+    input = h("textarea", { id, rows: 3, onchange: onChange(path), placeholder }, val ?? "");
+  } else {
+    const isNum = type === "money" || type === "number";
+    input = h("input", {
+      id, type: isNum ? "text" : type, inputmode: isNum ? "decimal" : null,
+      value: isNum ? (val ? String(val) : "") : val ?? "", placeholder: placeholder ?? (type === "money" ? "0" : ""),
+      onchange: onChange(path, type), readonly, min, step,
+    });
+  }
+  const off = oldOnly && effectiveRegime() === "new";
+  const missing = required && isBlank(val, type);
+  const bad = !missing && typeof required === "function" ? required(val) : "";
+  if (required) input.setAttribute("aria-required", "true");
+  if (missing || bad) input.setAttribute("aria-invalid", "true");
+  const wrap = h("div", { class: `field field-${type}${oldOnly ? " old-only" : ""}${off ? " regime-off" : ""}${missing || bad ? " need" : ""}` },
+    h("label", { for: id }, label, required ? h("span", { class: "req", title: "Required" }, " *") : null,
+      oldOnly ? h("span", { class: "regime-tag", title: off ? "Your return uses the new regime, so this does not change your tax now" : "Counts only in the old regime" }, "Old regime only") : null,
+      lim && (lim.cap || lim.tag) ? limitTag(lim) : null, cite ? h("span", { class: "chips" }, citeChips(cite)) : null),
+    type === "money" ? h("div", { class: "money" }, h("span", { class: "rupee" }, "₹"), input,
+      val ? h("span", { class: "money-hint" }, inr(val)) : null) : input,
+    lim ? limitNote(lim, val) : null,
+    saves && type === "money" && !base ? savesLine(path, val, lim) : null,
+    help ? h("div", { class: "help" }, help) : null,
+    missing ? h("div", { class: "req-msg" }, "Required") : bad ? h("div", { class: "req-msg" }, bad) : null);
+  return wrap;
+}
+
+export function grid(...fields) { return h("div", { class: "grid" }, fields); }
+
+export function card(title, body, { cite, actions, sub } = {}) {
+  return h("section", { class: "card" },
+    title ? h("header", {}, h("div", {}, h("h3", {}, title), sub ? h("p", { class: "sub" }, sub) : null),
+      h("div", { class: "card-actions" }, cite ? h("span", { class: "chips" }, citeChips(cite)) : null, actions)) : null,
+    h("div", { class: "card-body" }, body));
+}
+
+// list editor for arrays of objects at `path`
+export function listEditor({ path, title, itemTitle, blank, render, addLabel = "Add", empty }) {
+  const items = getPath(store.ret, path) || [];
+  const add = () => store.update((r) => {
+    const arr = getPath(r, path) || [];
+    arr.push({ id: uid(), ...structuredClone(blank) });
+    setPath(r, path, arr);
+  });
+  const blanks = items.filter((it) => isEmptyItem(it, blank)).length;
+  return h("div", { class: "list" },
+    items.length === 0 && empty ? h("p", { class: "empty" }, empty) : null,
+    items.map((it, i) => h("div", { class: "list-item" },
+      h("div", { class: "list-head" }, h("strong", {}, itemTitle ? itemTitle(it, i) : `#${i + 1}`), removeButton(path, i, blank)),
+      render(`${path}.${i}`, it, i))),
+    h("div", { class: "row" },
+      h("button", { class: "btn btn-secondary", onclick: add }, "+ " + addLabel),
+      blanks > 1 ? h("button", { class: "btn btn-ghost", onclick: () => removeEmpty(path, blank) }, `Remove the ${blanks} empty entries`) : null));
+}
+
+// An entry nobody has filled in: every value is still the blank's (or empty / 0).
+export function isEmptyItem(it, blank = {}) {
+  const flat = (o, pre = "") => Object.entries(o || {}).flatMap(([k, v]) => (v && typeof v === "object" && !Array.isArray(v) ? flat(v, `${pre}${k}.`) : [[`${pre}${k}`, v]]));
+  const b = new Map(flat(blank));
+  return flat(it).every(([k, v]) => k === "id" || v == null || v === "" || v === 0 || v === false || (b.has(k) && b.get(k) === v));
+}
+export function removeEmpty(path, blank) {
+  let n = 0;
+  store.update((r) => { const arr = getPath(r, path) || []; const keep = arr.filter((it) => !isEmptyItem(it, blank)); n = arr.length - keep.length; setPath(r, path, keep); });
+  toast(`Removed ${n} empty entr${n === 1 ? "y" : "ies"}.`);
+}
+// Remove button for entry i of the list at path. An empty entry goes at once; one with data asks for a second click
+// (the button itself changes, no pop-up).
+export function removeButton(path, i, blank) {
+  const b = h("button", { class: "btn btn-ghost btn-sm", type: "button", "aria-label": "Remove this entry" }, "Remove");
+  let timer = 0;
+  b.onclick = () => {
+    const it = (getPath(store.ret, path) || [])[i];
+    if (!it) return;
+    if (isEmptyItem(it, blank) || b.dataset.armed) {
+      clearTimeout(timer);
+      store.update((r) => getPath(r, path).splice(i, 1));
+      return;
+    }
+    b.dataset.armed = "1"; b.textContent = "Click again to remove"; b.classList.add("btn-danger");
+    timer = setTimeout(() => { delete b.dataset.armed; b.textContent = "Remove"; b.classList.remove("btn-danger"); }, 4000);
+  };
+  return b;
+}
+
+export function toast(msg) {
+  let t = document.getElementById("toast");
+  if (!t) { t = h("div", { id: "toast", role: "status" }); document.body.append(t); }
+  t.textContent = msg;
+  t.classList.add("show");
+  clearTimeout(t._h);
+  t._h = setTimeout(() => t.classList.remove("show"), 2200);
+}
+
+export function callout(kind, ...content) {
+  return h("div", { class: `callout callout-${kind}` }, content);
+}
+
+export function download(name, text, type = "application/json") {
+  const a = h("a", { href: URL.createObjectURL(new Blob([text], { type })), download: name });
+  document.body.append(a); a.click(); a.remove();
+}

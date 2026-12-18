@@ -1,0 +1,197 @@
+// What a document would change, before anything is saved: the guided setup shows these for review.
+// A proposal is { file, kind, ocr, notes[], changes[] }. Change types:
+//   set     { path, label, type, value, old, src }          one field
+//   add     { list, listName, item, fields, src }           a new row in a list (vest, house, sale…)
+//   replace { list, listName, items, count }                the whole list, from this app's own Excel sheet
+//   object  { path, label, value, summary }                 a stored record (last year's ITR, AIS…)
+//   drop    { list, listName, where, count, label }         remove rows from an earlier import of the same file type
+// Each change has include: true/false (the reviewer's tick) and an id. applyChanges() writes the ticked ones.
+// No DOM here, so it is easy to test in Node.
+
+import { getPath, setPath, uid } from "./store.js";
+import { fieldsOf, blankOf, mergeRows, sheetName, pathOf } from "./sheets.js";
+import { form16ToEmployer } from "./importers/form16.js";
+
+let seq = 0;
+const cid = () => `c${++seq}`;
+const empty = (v) => v == null || v === "" || v === 0 || v === false;
+const same = (a, b) => (typeof a === "number" || typeof b === "number" ? Math.abs((Number(a) || 0) - (Number(b) || 0)) < 0.005 : String(a ?? "") === String(b ?? ""));
+const labelOf = (key, field) => fieldsOf(key).find((f) => f.key === field) || { label: field, type: "money" };
+
+function setChange(ret, path, value, label, type, src) {
+  const old = getPath(ret, path);
+  if (same(old, value)) return null;
+  return { id: cid(), t: "set", path, label, type, value, old, src, include: true };
+}
+function addChange(key, item, src) {
+  return { id: cid(), t: "add", list: pathOf(key), key, listName: sheetName(key), item: { ...blankOf(key), ...item, id: uid() }, fields: fieldsOf(key).filter((f) => !empty(getPath(item, f.key))), src, include: true };
+}
+
+// ------------------------------------------------------------------ from the generic readers (sheets.js)
+// found: fromWorkbook / fromPdfText output. patchHouse: index of the house a loan certificate belongs to.
+export function fromFound(found, ret, { patchHouse } = {}) {
+  const changes = [];
+  for (const imp of Object.values(found)) {
+    if (imp.values) {
+      const fs = fieldsOf(imp.key);
+      for (const [path, v] of Object.entries(imp.values)) {
+        const f = fs.find((x) => x.key === path) || { label: path, type: "money" };
+        const c = setChange(ret, path, v, f.label, f.type, imp.src?.[path]);
+        if (c) changes.push(c);
+      }
+      continue;
+    }
+    const path = pathOf(imp.key), list = getPath(ret, path) || [];
+    // a loan certificate (one row, from a PDF) belongs to a house already entered
+    let into = imp.key === "houseProperties" ? patchHouse : undefined;
+    if (into == null && imp.key === "houseProperties" && imp.fromPdf && imp.rows.length === 1 && list.length) {
+      const nm = (imp.rows[0].name || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+      const hit = nm ? list.findIndex((h) => { const a = (h.name || "").toLowerCase().replace(/[^a-z0-9]/g, ""); return a && (a.includes(nm.slice(0, 10)) || nm.includes(a.slice(0, 10))); }) : -1;
+      into = hit >= 0 ? hit : list.length === 1 ? 0 : undefined;
+    }
+    if (into != null && list[into]) {
+      const row = imp.rows[0];
+      for (const f of fieldsOf(imp.key)) {
+        const v = getPath(row, f.key);
+        if (v === undefined || (f.key === "name" && list[into].name)) continue;
+        const src = typeof row._src === "object" ? row._src[f.key] : row._src;
+        const c = setChange(ret, `${path}.${into}.${f.key}`, v, `${list[into].name || "House"} – ${f.label}`, f.type, src);
+        if (c) changes.push(c);
+      }
+      continue;
+    }
+    if (imp.synced) {
+      const m = mergeRows(imp.key, list, imp);
+      changes.push({ id: cid(), t: "replace", list: path, listName: sheetName(imp.key), items: m.list, count: { added: m.added, updated: m.updated, removed: m.removed }, include: true });
+      continue;
+    }
+    // new rows only: the merge skips rows that are already there
+    // carry each row's source through the merge (it compares only the sheet's columns)
+    const tagged = { ...imp, rows: imp.rows.map((r) => ({ ...r, __src: typeof r._src === "object" ? Object.values(r._src).join(" · ") : r._src })) };
+    const m = mergeRows(imp.key, list, tagged);
+    for (const item of m.list.slice(list.length)) {
+      const { __src, id, ...rest } = item;
+      changes.push(addChange(imp.key, rest, __src));
+    }
+    if (m.skipped) changes.push({ id: cid(), t: "note", text: `${m.skipped} row${m.skipped > 1 ? "s" : ""} from ${sheetName(imp.key)} already entered, skipped.` });
+  }
+  return changes;
+}
+
+// ------------------------------------------------------------------ documents with their own reader
+const findEmployer = (ret, name, tan) => (ret.salary?.employers || []).findIndex((e) => (tan && e.tan === tan) || (name && (e.name || "").toLowerCase().slice(0, 12) === name.toLowerCase().slice(0, 12)));
+
+function employerChanges(ret, i, emp, src) {
+  if (i < 0) return [addChange("employers", emp, src)];
+  const out = [];
+  for (const f of fieldsOf("employers")) {
+    const v = getPath(emp, f.key);
+    if (v === undefined) continue;
+    const c = setChange(ret, `salary.employers.${i}.${f.key}`, v, `${ret.salary.employers[i].name || "Employer"} – ${f.label}`, f.type, src);
+    if (c) out.push(c);
+  }
+  return out;
+}
+
+export function fromForm16(p, ret, year) {
+  if (p.taxYear && p.taxYear !== year) {
+    return { notes: [`This Form 16 is for ${p.taxYear}, not ${year}. It is kept as last year's reference for the checks on Documents.`],
+      changes: [{ id: cid(), t: "object", path: "priorYear.form16", label: `Form 16 for ${p.taxYear} (reference)`, value: p, summary: `salary ${p.salary17_1}, TDS ${p.tds}`, include: true }] };
+  }
+  const i = findEmployer(ret, p.employer, p.tan);
+  const emp = form16ToEmployer(p, i >= 0 ? structuredClone(ret.salary.employers[i]) : {});
+  delete emp.id;
+  return { notes: ["Form 16 has no split of basic pay and HRA. For the old-regime HRA exemption, add a payslip too."],
+    changes: [...employerChanges(ret, i, emp, `Form 16 – ${p.employer}`), setChange(ret, "documents.form130", "have", "Documents: Form 16", "text")].filter(Boolean) };
+}
+
+export function fromPayslip(p, ret, year) {
+  const fy0 = Number(year.slice(0, 4));
+  const inYear = (p.month >= 4 && p.year === fy0) || (p.month < 4 && p.year === fy0 + 1);
+  if (!inYear) return { notes: [`This payslip is for ${p.month}/${p.year}, outside tax year ${year}: nothing taken from it.`], changes: [] };
+  const i = findEmployer(ret, p.employer);
+  const src = `Payslip ${p.month}/${p.year}, projected to March (${p.monthsLeft} months left)`;
+  const emp = { ...(i < 0 ? { name: p.employer || "Employer" } : {}), ...Object.fromEntries(Object.entries(p.projected).map(([k, v]) => [k, Math.round(v)])), professionalTax: Math.round(p.professionalTax) };
+  const notes = ["A payslip is projected to March at this month's pay. Bonuses and raises still to come are not in it."];
+  if (p.healthPremiumYtd) notes.push(`Health-insurance premium of ${Math.round(p.healthPremiumYtd)} deducted so far: add it under Deductions for the people it covers.`);
+  return { notes, changes: [...employerChanges(ret, i, emp, src), setChange(ret, "deductions.s123.epf", Math.round(p.epf + p.vpf), "Your EPF / VPF (80C)", "money", src)].filter(Boolean) };
+}
+
+export function fromItr(p, ret) {
+  const cf = p.carryForward || {};
+  const changes = [
+    { id: cid(), t: "object", path: "priorYear.itr", label: `Last year's ${p.form} (AY ${p.assessmentYear})`, value: p, summary: `${p.regime} regime, total income ${p.totalIncome}, ${p.refund ? `refund ${p.refund}` : `paid ${p.payable}`}`, include: true },
+    setChange(ret, "capitalGains.broughtForward.hpLoss", cf.hpLoss || 0, "House-property loss brought forward", "money", "Schedule CFL"),
+    setChange(ret, "capitalGains.broughtForward.stcl", cf.stcl || 0, "Short-term capital loss brought forward", "money", "Schedule CFL"),
+    setChange(ret, "capitalGains.broughtForward.ltcl", cf.ltcl || 0, "Long-term capital loss brought forward", "money", "Schedule CFL"),
+  ];
+  // personal details: only fill what is still blank
+  const P = p.person || {};
+  for (const [k, label, type] of [["name", "Name", "text"], ["pan", "PAN", "text"], ["dob", "Date of birth", "date"], ["city", "City", "text"]]) {
+    if (P[k] && !ret.profile?.[k]) changes.push(setChange(ret, `profile.${k}`, k === "city" ? P[k].charAt(0) + P[k].slice(1).toLowerCase() : P[k], label, type, "Part A – General"));
+  }
+  const hp = p.property;
+  if (hp?.address && !(ret.houseProperties || []).some((h) => (h.name || "").toLowerCase().slice(0, 20) === hp.address.toLowerCase().slice(0, 20)))
+    changes.push(addChange("houseProperties", { name: hp.address, use: hp.letOut ? "let" : "self", share: hp.share || 100 }, "Schedule HP (this year's rent and interest still to be entered)"));
+  return { notes: ["Last year's figures are used for losses carried forward and for checks; this year's amounts are entered separately."], changes: changes.filter(Boolean) };
+}
+
+export function fromAis(a, ret, year) {
+  const notes = [];
+  if (a.fy && a.fy !== year) notes.push(`This ${a.kind} is for FY ${a.fy}, not ${year}.`);
+  notes.push("The AIS is not copied into your income: it is kept for the comparison on the AIS step.");
+  return { notes, changes: [{ id: cid(), t: "object", path: "ais", label: `${a.kind}${a.fy ? ` FY ${a.fy}` : ""}`, value: { ...a, at: new Date().toISOString().slice(0, 10) }, summary: `${Object.keys(a.values).length} kinds of income found`, include: true }] };
+}
+
+// all rent receipts uploaded so far → one set of figures
+export function fromRent(combined, receipts, ret) {
+  const last = receipts.at(-1) || {};
+  const src = `${receipts.length} receipt${receipts.length > 1 ? "s" : ""}: ${combined.total} for ${combined.months} months`;
+  return {
+    notes: [last.landlordPan ? `Landlord: ${last.landlord || "?"}, PAN ${last.landlordPan}.` : `Landlord: ${last.landlord || "not found"}. Rent over ₹1 lakh a year needs the landlord's PAN.`,
+      combined.months < 12 ? `Receipts cover ${combined.months} months. Upload the rest, or change "Months rented".` : ""].filter(Boolean),
+    changes: [
+      setChange(ret, "salary.rent.monthlyRent", combined.monthly, "Monthly rent", "money", src),
+      setChange(ret, "salary.rent.months", combined.months, "Months rented", "number", src),
+      last.city ? setChange(ret, "salary.rent.metro", last.metro, `Home is in a metro city (${last.city})`, "bool", "address on the receipt") : null,
+    ].filter(Boolean),
+  };
+}
+
+export function fromZerodha(res, ret) {
+  const old = (ret.capitalGains?.transactions || []).filter((t) => t.source === "Zerodha Tax P&L").length;
+  return {
+    notes: [res.period, ...res.skipped].filter(Boolean),
+    changes: [
+      old ? { id: cid(), t: "drop", list: "capitalGains.transactions", listName: "Capital gains", where: { source: "Zerodha Tax P&L" }, count: old, label: `Remove the ${old} rows from your earlier Zerodha import (this file replaces them)`, include: true } : null,
+      ...res.txns.map((t) => addChange("capitalGains", t, `Tradewise Exits: ${t.description}`)),
+    ].filter(Boolean),
+  };
+}
+
+// ------------------------------------------------------------------ apply
+export function applyChanges(ret, changes) {
+  let n = 0;
+  for (const c of changes) {
+    if (!c.include) continue;
+    if (c.t === "set" || c.t === "object") { setPath(ret, c.path, c.value); n++; }
+    else if (c.t === "add") { const l = getPath(ret, c.list) || []; l.push(structuredClone(c.item)); setPath(ret, c.list, l); n++; }
+    else if (c.t === "replace") { setPath(ret, c.list, structuredClone(c.items)); n++; }
+    else if (c.t === "drop") { setPath(ret, c.list, (getPath(ret, c.list) || []).filter((it) => !Object.entries(c.where).every(([k, v]) => it[k] === v))); n++; }
+  }
+  return n;
+}
+
+// one-line description of an added row, for the review list
+export function summarise(c) {
+  const it = c.item;
+  switch (c.key) {
+    case "rsuVests": return `Vest ${it.date || "?"} · ${it.shares || 0} shares × $${it.fmvUsd || 0}${it.sharesWithheld ? ` · ${it.sharesWithheld} withheld` : ""}`;
+    case "capitalGains": return `${it.description || "Sale"} · sold ${it.sold || "?"} · sale ${it.sale || 0} · cost ${it.cost || 0}`;
+    case "houseProperties": return `${it.name || "House"} · ${it.use} · ${it.share}%${it.interest ? ` · interest ${it.interest}` : ""}`;
+    case "employers": return `${it.name || "Employer"}${it.basic ? ` · basic ${it.basic}` : ""}${it.tds ? ` · TDS ${it.tds}` : ""}`;
+    case "foreignIncome": return `${it.country} ${it.type} · ${it.date || "?"} · ${it.grossInr || 0}`;
+    case "foreignAssets": return `${it.kind} · ${it.name || "?"} · closing ${it.closingValue || 0}`;
+    default: return `${it.date || ""} ${it.amount ?? ""} ${it.challan || ""}`.trim();
+  }
+}

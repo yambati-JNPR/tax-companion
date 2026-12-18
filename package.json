@@ -1,0 +1,12 @@
+{
+  "name": "itr-companion",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Local, private income-tax return companion for the Income-tax Act, 2025",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/*.test.js",
+    "build-data": "sh tools/build-data.sh"
+  }
+}

@@ -1,0 +1,13 @@
+# personal data – never commit
+private/
+config.json
+*.itrc.json
+my-return-*.json
+
+# build output
+tools/bin/
+node_modules/
+
+# OS / editor
+.DS_Store
+*.swp
