@@ -17,7 +17,7 @@ const ID_HEADER = "Row ID (keep as is)";
 const LISTS = [
   {
     key: "employers", path: "salary.employers", name: "Salary", aliases: ["salary", "employers", "employer", "form 16", "salary details"], need: ["basic", "tds", "name", "bonus"],
-    blank: { name: "", basic: 0, da: 0, hra: 0, lta: 0, bonus: 0, otherAllowances: 0, perquisites: 0, rsuPerquisite: 0, esppPerquisite: 0, employerPf: 0, employerNps: 0, employerSuperannuation: 0, professionalTax: 0, tds: 0, exemptLta: 0, exemptOther: 0 },
+    blank: { name: "", basic: 0, da: 0, hra: 0, lta: 0, bonus: 0, otherAllowances: 0, perquisites: 0, rsuPerquisite: 0, esppPerquisite: 0, employerPf: 0, employerNps: 0, employerSuperannuation: 0, professionalTax: 0, tds: 0, exemptLta: 0, exemptOther: 0, exemptRetirement: 0 },
     cols: [
       { key: "name", header: "Employer", type: "text", aliases: ["employer name", "company", "name of employer"] },
       { key: "tan", header: "Employer TAN", type: "text", aliases: ["tan", "tan of employer"] },
@@ -39,6 +39,7 @@ const LISTS = [
       { key: "tds", header: "TDS (income tax deducted)", type: "money", aliases: ["tds", "income tax", "tax deducted", "total tax deducted"] },
       { key: "exemptLta", header: "LTA exempt", type: "money", aliases: ["lta exempt", "lta exemption"] },
       { key: "exemptOther", header: "Other exempt allowances", type: "money", aliases: ["other exemptions", "exempt allowances"] },
+      { key: "exemptRetirement", header: "Gratuity, pension and leave encashment exempt", type: "money", aliases: ["gratuity exempt", "retirement exemptions"] },
     ],
   },
   {
@@ -81,7 +82,7 @@ const LISTS = [
   },
   {
     key: "capitalGains", path: "capitalGains.transactions", name: "Capital gains", aliases: ["cg", "capital gain", "sales", "tradewise exits", "realised", "realized", "p&l", "tax p&l", "capital gains statement"], need: ["sale", "sold"],
-    blank: { description: "", assetType: "listedEquity", acquired: "", sold: "", sale: 0, cost: 0, expenses: 0, improvement: 0, fmv2018: 0, sttPaid: true, foreign: false, saleFx: 0, saleRate: 0, costFx: 0, costRate: 0, foreignTaxInr: 0, exemption: { section: "", amount: 0 } },
+    blank: { description: "", assetType: "listedEquity", acquired: "", sold: "", sale: 0, cost: 0, expenses: 0, improvement: 0, fmv2018: 0, sttPaid: true, foreign: false, saleFx: 0, saleRate: 0, costFx: 0, costRate: 0, foreignTaxInr: 0, receivedInIndia: false, exemption: { section: "", amount: 0 } },
     cols: [
       { key: "description", header: "Description", type: "text", aliases: ["symbol", "scrip", "security", "name", "fund", "scheme", "stock", "scheme name", "security name"] },
       { key: "assetType", header: "Asset type", type: "enum", aliases: ["asset", "type", "category"], options: [
@@ -102,6 +103,7 @@ const LISTS = [
       { key: "costFx", header: "Cost (USD)", type: "number", aliases: ["cost usd"] },
       { key: "costRate", header: "TT rate for cost", type: "number", aliases: ["cost rate"] },
       { key: "foreignTaxInr", header: "Foreign tax paid (INR)", type: "money", aliases: ["foreign tax"] },
+      { key: "receivedInIndia", header: "Received in India (yes/no)", type: "bool", aliases: [] },
       { key: "exemption.section", header: "Exemption section (82 / 85 / 86)", type: "enum", options: [["", "None"], ["82", "82"], ["85", "85"], ["86", "86"]], aliases: ["exemption section"] },
       { key: "exemption.amount", header: "Exempt amount", type: "money", aliases: ["exemption", "exempt amount"] },
       { key: "isin", header: "ISIN", type: "text", aliases: [] },
@@ -109,7 +111,7 @@ const LISTS = [
   },
   {
     key: "foreignIncome", path: "foreignIncome", name: "Foreign income", aliases: ["foreign dividends", "dividends", "1042-s", "foreign source income"], need: ["grossInr"], usDates: true,
-    blank: { country: "USA", type: "dividend", date: "", grossInr: 0, foreignTaxInr: 0, dtaaRate: 25 },
+    blank: { country: "USA", type: "dividend", date: "", grossInr: 0, foreignTaxInr: 0, dtaaRate: 25, receivedInIndia: false },
     cols: [
       { key: "country", header: "Country", type: "text", aliases: [] },
       { key: "type", header: "Type (dividend / interest / other)", type: "enum", options: [["dividend", "Dividend"], ["interest", "Interest"], ["other", "Other"]], aliases: ["type", "income type"] },
@@ -117,6 +119,7 @@ const LISTS = [
       { key: "grossInr", header: "Gross amount (INR)", type: "money", aliases: ["gross", "gross inr", "amount", "gross amount", "income", "gross income"] },
       { key: "foreignTaxInr", header: "Foreign tax withheld (INR)", type: "money", aliases: ["tax withheld", "withholding", "foreign tax", "tax", "federal tax withheld"] },
       { key: "dtaaRate", header: "Treaty rate (%)", type: "number", aliases: ["dtaa rate", "treaty rate"] },
+      { key: "receivedInIndia", header: "Received in India (yes/no)", type: "bool", aliases: [] },
     ],
   },
   {
@@ -606,7 +609,8 @@ function merge(base, patch) {
   for (const [k, v] of Object.entries(patch)) out[k] = v && typeof v === "object" && !Array.isArray(v) ? merge(out[k] || {}, v) : v;
   return out;
 }
-const sig = (o, spec) => spec.cols.map((c) => String(getPath(o, c.key) ?? "")).join("|");
+// two rows are the same when every column is; a column an older row doesn't have counts as its usual blank value
+const sig = (o, spec) => spec.cols.map((c) => String(getPath(o, c.key) ?? getPath(spec.blank, c.key) ?? "")).join("|");
 
 // A sheet that came from this app (has the Row ID column) replaces the list: rows update by id, new rows are added,
 // missing rows are removed. Any other file only adds rows, skipping ones already present.
@@ -632,12 +636,14 @@ export function mergeRows(key, list, imp0, { patchInto } = {}) {
     return { list: out, updated, added, removed: old.filter((it) => !kept.has(it.id)).length, skipped };
   }
   out.push(...old);
-  const seen = new Set(old.map((it) => sig(it, spec)));
+  const left = new Map();
+  for (const it of old) left.set(sig(it, spec), (left.get(sig(it, spec)) || 0) + 1);
   for (const r of imp.rows) {
     const it = merge({ ...deepClone(spec.blank) }, r);
     it.id = uid();
-    if (seen.has(sig(it, spec))) { skipped++; continue; }
-    seen.add(sig(it, spec)); out.push(it); added++;
+    const k = sig(it, spec);
+    if (left.get(k) > 0) { left.set(k, left.get(k) - 1); skipped++; continue; }
+    out.push(it); added++;
   }
   return { list: out, updated, added, removed: 0, skipped };
 }

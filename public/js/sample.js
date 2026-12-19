@@ -1,5 +1,4 @@
-// Example return to explore the tool. All figures are illustrative, except the flat, which uses the
-// figures you described (₹1.86 crore, GST ₹8.6 lakh, TDS ₹1.6 lakh) – replace dates and values with your documents.
+// Example return to explore the tool. Every name and figure is invented.
 import { blankReturn, uid } from "./store.js";
 
 export function sampleReturn(ty) {
@@ -16,9 +15,9 @@ export function sampleReturn(ty) {
     { id: uid(), date: "2026-11-15", symbol: "EXMP", shares: 40, fmvUsd: 135, ttbr: 85.1, perquisiteInr: 0, sharesWithheld: 0 },
   ];
   r.houseProperties = [{
-    id: uid(), name: "New flat (figures as you described – verify)", use: "self", share: 100, annualRent: 0, fairRent: 0, municipalTax: 0,
-    interest: 1150000, preConstructionInterest: 0, preConstructionYearIndex: 1, loanForAcquisition: true, principalRepaid: 180000,
-    purchase: { date: "2026-06-15", consideration: 17740000, stampDutyValue: 17740000, gst: 860000, stampDuty: 0, otherCosts: 0, tdsDeducted: 160000, form141Filed: true },
+    id: uid(), name: "Example flat", use: "self", share: 100, annualRent: 0, fairRent: 0, municipalTax: 0,
+    interest: 520000, preConstructionInterest: 0, preConstructionYearIndex: 1, loanForAcquisition: true, principalRepaid: 120000,
+    purchase: { date: "2026-05-20", consideration: 9000000, stampDutyValue: 9200000, gst: 450000, stampDuty: 540000, otherCosts: 0, tdsDeducted: 92000, form141Filed: true },
   }];
   r.capitalGains.transactions = [
     { id: uid(), description: "Nifty index fund units", assetType: "equityMF", acquired: "2023-02-10", sold: "2026-09-12", sale: 650000, cost: 420000, expenses: 0, sttPaid: true, foreign: false },
@@ -28,7 +27,7 @@ export function sampleReturn(ty) {
   r.otherSources = { savingsInterest: 18000, depositInterest: 45000, dividendsIndia: 12000 };
   r.foreignIncome = [{ id: uid(), country: "USA", type: "dividend", date: "2026-09-30", grossInr: 24000, foreignTaxInr: 6000, dtaaRate: 25 }];
   r.foreignAssets = [{ id: uid(), kind: "equity", country: "USA", name: "EXMP Inc. (held at a US broker)", address: "", accountNo: "", acquired: "2024-05-15", initialValue: 380000, peakValue: 1650000, closingValue: 1520000, income: 24000, saleProceeds: 524520 }];
-  r.deductions.s123 = { epf: 288000, principal: 180000 };
+  r.deductions.s123 = { epf: 288000, principal: 120000 };
   r.deductions.s126 = { selfPremium: 22000, parentsPremium: 38000, parentsSenior: true };
   r.taxesPaid.advance = [{ id: uid(), date: "2026-12-14", amount: 100000, challan: "" }];
   return r;

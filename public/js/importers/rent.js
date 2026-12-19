@@ -39,12 +39,13 @@ export function combineRent(receipts) {
   const seen = new Set();
   let total = 0;
   for (const r of receipts) {
-    total += r.amount;
+    const before = seen.size; let span = 0;
     if (r.from && r.to) {
       let [y, m] = r.from.split("-").map(Number);
       const [y2, m2] = r.to.split("-").map(Number);
-      for (let k = 0; k < 24 && (y < y2 || (y === y2 && m <= m2)); k++) { seen.add(`${y}-${m}`); m++; if (m > 12) { m = 1; y++; } }
+      for (let k = 0; k < 24 && (y < y2 || (y === y2 && m <= m2)); k++) { seen.add(`${y}-${m}`); span++; m++; if (m > 12) { m = 1; y++; } }
     }
+    total += span ? r.amount * (seen.size - before) / span : r.amount;
   }
   const months = seen.size || receipts.reduce((a, r) => a + r.months, 0);
   return { total, months: Math.min(12, months), monthly: months ? Math.round(total / months) : 0 };

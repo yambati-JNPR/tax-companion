@@ -5,8 +5,8 @@ import { renderLaw, peek } from "./law.js";
 import { documentsView } from "./documents.js";
 import { adviceView } from "./advice.js";
 import { animNum, initTheme, initPalette, enhanceCards, stepFooter, initMobileMenu } from "./interactive.js";
-import { sampleReturn } from "./sample.js";
-import { toast } from "./ui.js";
+import { regimeInUse } from "./engine/compute.js";
+import { SUPPORTED_YEARS, TAX_YEAR } from "./engine/rates.js";
 import { guide } from "./guide.js";
 
 const NAV = [
@@ -60,14 +60,18 @@ function drawWho() {
     store.people.map((p) => h("option", { value: p.id, selected: p.id === store.person.id }, p.name)),
     h("option", { value: "__manage" }, "＋ Add / manage people…"));
   const yr = h("select", { "aria-label": "Tax year", onchange: (e) => store.setYear(e.target.value) },
-    ["2026-27", "2027-28", "2028-29"].map((y) => h("option", { value: y, selected: y === store.year }, `TY ${y}`)));
+    V.yearChoices().map((y) => h("option", { value: y, selected: y === store.year }, `TY ${y}${SUPPORTED_YEARS.includes(y) ? "" : " (no rates)"}`)));
   who.replaceChildren(sel, yr);
 }
 
+const alertBar = h("div", { class: "save-error", role: "alert", hidden: true });
+document.querySelector(".top").after(alertBar);
 function drawBar() {
+  alertBar.hidden = !store.saveError; alertBar.textContent = store.saveError;
+  if (!SUPPORTED_YEARS.includes(store.year)) { bar.replaceChildren(h("span", { class: "muted" }, `No tax rates for ${store.year}`)); return; }
   try {
     const c = V.results();
-    const pick = store.ret.filing?.regime === "old" || store.ret.filing?.regime === "new" ? store.ret.filing.regime : c.better;
+    const pick = regimeInUse(store.ret, c);
     const s = c[pick].summary;
     bar.replaceChildren(
       h("span", { class: c.better === "new" ? "hl" : "" }, "New ", h("strong", {}, animNum("bar-new", c.new.summary.netTax))),
@@ -79,9 +83,15 @@ function drawBar() {
   }
 }
 
-let rendering = false;
+// Rates are held per tax year. Without them nothing is computed, rather than computed with another year's rates.
+const YEAR_FREE = new Set(["people", "guides", "concordance"]);
+const noRates = () => h("div", { class: "page-head" }, h("h1", {}, `No tax rates for ${store.year}`),
+  h("p", { class: "sub" }, `This tool has the rates for ${SUPPORTED_YEARS.join(", ")} only. Your data for ${store.year} is kept, but no tax is worked out: that year's Act and Finance Act have to be added to public/js/engine/rates.js first.`),
+  h("button", { class: "btn btn-primary", onclick: () => store.setYear(TAX_YEAR) }, `Go to ${TAX_YEAR}`));
+
+let rendering = false, again = false;
 async function render(fresh = false) {
-  if (rendering) return;
+  if (rendering) { again = true; return; }
   rendering = true;
   const { route, rest, query } = parseHash();
   drawNav(route);
@@ -91,6 +101,7 @@ async function render(fresh = false) {
   const focusId = document.activeElement?.id;
   try {
     if (route === "law") await renderLaw(main, rest, query);
+    else if (!SUPPORTED_YEARS.includes(store.year) && !YEAR_FREE.has(route)) main.replaceChildren(noRates());
     else {
       // a new return opens on the guided setup
       const r0 = store.ret;
@@ -106,6 +117,7 @@ async function render(fresh = false) {
     main.replaceChildren(h("div", { class: "callout callout-warn" }, "Something went wrong drawing this page: ", e.message));
   }
   rendering = false;
+  if (again) { again = false; return render(); }
   return { scroll, focusId };
 }
 
@@ -151,7 +163,7 @@ const openPalette = initPalette(NAV, [
   { label: "Try what-if sliders", hint: "Action", run: () => { location.hash = "#/advice"; } },
   { label: "Export this return", hint: "Action", run: () => { location.hash = "#/settings"; } },
   { label: "Print document checklist", hint: "Action", run: () => { location.hash = "#/documents"; setTimeout(() => window.print(), 300); } },
-  { label: "Load example data (current person)", hint: "Action", run: () => { store.replace(sampleReturn(store.year)); toast("Example loaded"); } },
+  { label: "Load example data (current person)", hint: "Action", run: () => V.loadExample() },
 ]);
 
 render(true);

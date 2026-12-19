@@ -4,12 +4,13 @@
 import { store } from "./store.js";
 import { h, inr, card, citeChips, callout } from "./ui.js";
 import { compareRegimes } from "./engine/compute.js";
-import { ACT } from "./engine/rates.js";
+import { ACT, FINANCE_DEFAULTS } from "./engine/rates.js";
 import { regimeBars, whatIf } from "./interactive.js";
 
 const n = (v) => Number(v) || 0;
-const best = (c) => Math.min(c.old.summary.netTax + c.old.summary.interest, c.new.summary.netTax + c.new.summary.interest);
-const what = (c) => (c.old.summary.netTax < c.new.summary.netTax ? "old" : "new");
+const cost = (s) => s.netTax + s.interest;
+const best = (c) => (c.oldAvailable ? Math.min(cost(c.old.summary), cost(c.new.summary)) : cost(c.new.summary));
+const what = (c) => c.better;
 
 function tryChange(r, base, apply) {
   const x = structuredClone(r);
@@ -57,10 +58,11 @@ export function levers(r, c) {
 
   if (emp && basic) {
     const curNps = r.salary.employers.reduce((a, e) => a + n(e.employerNps), 0);
-    const target = Math.round(0.14 * basic);
+    const npsPct = ACT.salary.employerNpsPct;
+    const target = Math.round(basic * npsPct.new / 10000);
     if (target > curNps) add({ ...tryChange(r, c, (x) => { const e = x.salary.employers[0]; const d = target - curNps; e.employerNps = n(e.employerNps) + d; e.otherAllowances = Math.max(0, n(e.otherAllowances) - d); }),
       title: `Ask your employer to route ₹${(target - curNps).toLocaleString("en-IN")} more of your pay into NPS`, by: "Next payroll window (usually start of the year)",
-      how: `Same cost to the company: part of the special allowance becomes employer NPS. Deductible up to 14% of basic in the new regime and 10% in the old (today ${inr(curNps)}). Employer PF + NPS + superannuation over ₹7.5 lakh a year becomes taxable.`, cite: "act:124(1),(2); act:17(1)(h)" });
+      how: `Same cost to the company: part of the special allowance becomes employer NPS. Deductible up to ${npsPct.new / 100}% of basic in the new regime and ${npsPct.old / 100}% in the old (today ${inr(curNps)}). Employer PF + NPS + superannuation over ₹7.5 lakh a year becomes taxable.`, cite: "act:124(1),(2); act:17(1)(h)" });
   }
 
   const d126 = r.deductions.s126 || {};
@@ -73,10 +75,10 @@ export function levers(r, c) {
     how: "Give your employer the other income (capital gains, interest, dividends) so it is taxed in the remaining salary months, or pay advance tax. TDS deducted by 31 March counts in full.", cite: "act:392(4)(a)(iv); act:424; act:425", regime: what(c) });
 
   const ltcgLeft = Math.round(ACT.cg.ltcgEquitySTT.exemption - n(s.ltcg198Exempt));
-  if ((r.capitalGains.transactions.length || r.situations?.indianInvest) && ltcgLeft >= 1000) out.push({ saving: Math.round(ltcgLeft * 0.125 * 1.15 * 1.04), upTo: true, title: `Use the ₹1.25 lakh tax-free long-term gain on equity – ₹${ltcgLeft.toLocaleString("en-IN")} unused`, by: end,
+  if ((r.capitalGains.transactions.length || r.situations?.indianInvest) && ltcgLeft >= 1000) out.push({ saving: Math.round(ltcgLeft * (ACT.cg.ltcgEquitySTT.rate / 1e4) * (1 + FINANCE_DEFAULTS.surchargeCapSpecialIncome / 1e4) * (1 + FINANCE_DEFAULTS.cess / 1e4)), upTo: true, title: `Use the ₹1.25 lakh tax-free long-term gain on equity – ₹${ltcgLeft.toLocaleString("en-IN")} unused`, by: end,
     how: "Equity shares and equity funds held over 12 months: the first ₹1.25 lakh of long-term gain each year is tax-free. Selling and buying back resets your cost higher, so later gains are smaller. Check exit loads and the time out of the market.", cite: "act:198(2); act:2(101)" });
 
-  const ftc = (r.foreignIncome || []).reduce((a, f) => a + n(f.foreignTax), 0);
+  const ftc = (r.foreignIncome || []).reduce((a, f) => a + n(f.foreignTaxInr), 0);
   if (ftc) out.push({ saving: Math.round(ftc), always: true, title: "Keep the credit for US tax already withheld", by: "Before you file the return",
     how: "File Form No. 44 (earlier Form 67) on the e-filing portal before the return, otherwise the foreign tax credit can be refused.", cite: "rules:76" });
 
@@ -110,12 +112,12 @@ export function adviceView() {
   return h("div", {},
     h("div", { class: "page-head" }, h("h1", {}, "What to do"),
       h("p", { class: "sub" }, `Computed from ${store.person.name}'s figures. Each saving is worked out by re-running the full computation with that one change.`)),
-    card(`Choose the ${reg} regime`, h("div", {},
+    card(c.oldAvailable ? `Choose the ${reg} regime` : "The new regime applies", h("div", {},
       regimeBars(c, { key: "adv" }),
-      h("p", { class: "lead" }, `Tax under the ${reg} regime is `, h("strong", {}, inr(c[reg].summary.netTax)), `, which is `, h("strong", { class: "pos" }, inr(c.saving)), ` less than the ${reg === "old" ? "new" : "old"} regime.`),
+      h("p", { class: "lead" }, `Tax under the ${reg} regime is `, h("strong", {}, inr(c[reg].summary.netTax)), c.oldAvailable ? [`, which is `, h("strong", { class: "pos" }, inr(c.saving)), ` less than the ${reg === "old" ? "new" : "old"} regime.`] : ". The old regime can be chosen only in a return filed by the due date, and the filing date you entered is later."),
       h("table", { class: "kv" }, h("tr", { class: "th" }, h("td", {}, "What makes the difference"), h("td", { class: "num" }, "Amount"), h("td", {}, "Helps")),
         rr.rows.map(([label, amt, side, cite]) => h("tr", {}, h("td", {}, label, " ", citeChips(cite)), h("td", { class: "num" }, amt == null ? "—" : inr(amt)), h("td", {}, h("span", { class: `status ${side === reg ? "done" : "todo"}` }, side))))),
-      rr.marg > 0 ? h("p", { class: "muted" }, reg === "old"
+      rr.marg > 0 && c.oldAvailable ? h("p", { class: "muted" }, reg === "old"
         ? `The old regime stays better unless your old-regime deductions fall by about ${inr(rr.breakEven)} (each ₹1 lakh of deduction saves about ${inr(rr.marg * 100000)} at your rate).`
         : `The old regime would need about ${inr(rr.breakEven)} more deductions to win (each ₹1 lakh saves about ${inr(rr.marg * 100000)}).`) : null,
       reg === "old" ? callout("warn", h("strong", {}, "How to choose the old regime: "), `Salaried people choose it in the return itself. It must be a return filed by the due date (${s.dueDate ? new Date(s.dueDate).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "31 July"}). A belated return goes to the new regime. Tell your employer too, so TDS is deducted on the old regime.`, citeChips("act:202(4)(b); act:263(1)")) : null)),

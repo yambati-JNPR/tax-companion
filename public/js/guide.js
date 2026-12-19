@@ -3,6 +3,7 @@
 // then move on. The last step is an overview. After that the normal pages show everything for editing.
 import { store, getPath, uid } from "./store.js";
 import { h, inr, field, grid, card, callout, toast, regimeTotals, effectiveRegime, isBlank, PAN_RE, removeButton, removeEmpty, isEmptyItem, icon } from "./ui.js";
+import { changesTable, realChanges, notesOf } from "./review.js";
 import { DOCS, situationsOf } from "./documents.js";
 import { extractText, csvBook, aisCheck, start, UPLOAD_ACCEPT, rsuPerq } from "./views.js";
 import { readXlsx } from "./importers/xlsx.js";
@@ -59,7 +60,7 @@ const rentReceipts = new Map();
 const pkey = (sec) => `${store.person.id}|${store.year}|${sec}`;
 const pend = (sec) => pending.get(pkey(sec)) || [];
 let busy = 0;
-const rerender = () => store.update(() => {});
+const rerender = () => store.refresh();
 const guideState = () => R().guide || {};
 function setGuide(patch) { store.update((x) => { x.guide = { ...(x.guide || {}), ...patch }; }); }
 
@@ -84,7 +85,7 @@ async function readFile(file, sec) {
   if (text.replace(/\s/g, "").length < 20) return { ...t, kind: "No text", notes: ["No text could be read. If it is a photo, take it again in good light, flat and straight, or upload the PDF from the website."] };
   const known = [
     [/FORM\s*NO\.?\s*(16|130)\b/i.test(text) && /PART\s*B|Details of Salary|Gross Salary/i.test(text), "Form 16", () => P.fromForm16(parseForm16(text), r, store.year)],
-    [/INDIAN INCOME TAX RETURN/.test(text), "Filed ITR", () => P.fromItr(parseItr(text), r)],
+    [/INDIAN INCOME TAX RETURN/.test(text), "Filed ITR", () => P.fromItr(parseItr(text), r, store.year)],
     [/Annual Information Statement|Taxpayer Information Summary/i.test(text), "AIS / TIS", () => P.fromAis(parseAis(text), r, store.year)],
     [/earnings/i.test(text) && /deductions/i.test(text) && /pay\s*slip|payslip|salary slip|month of/i.test(text) && !/Tax Projection/i.test(text), "Payslip", () => P.fromPayslip(parsePayslip(text), r, store.year)],
     [/rent receipt|towards (?:the )?(?:house )?rent|received .{0,60}rent/i.test(text) && !/salary|earnings/i.test(text), "Rent receipt", () => {
@@ -125,7 +126,7 @@ function saveProposals(sec, onlyId) {
   const list = pend(sec.id);
   const todo = onlyId ? list.filter((p) => p.id === onlyId) : list;
   let n = 0;
-  store.update((x) => { for (const p of todo) n += P.applyChanges(x, p.changes); });
+  store.update((x) => { for (const p of todo) n += P.applyChanges(x, p.changes); }, `Guided setup: ${todo.map((p) => p.file).join(", ").slice(0, 200)}`);
   pending.set(pkey(sec.id), list.filter((p) => !todo.includes(p)));
   if (!onlyId) rentReceipts.delete(pkey(sec.id));
   toast(n ? `Saved ${n} item${n > 1 ? "s" : ""}.` : "Nothing ticked to save.");
@@ -133,39 +134,14 @@ function saveProposals(sec, onlyId) {
 }
 
 // ------------------------------------------------------------------ review UI
-const show = (v, type) => (v == null || v === "" ? "—" : type === "bool" ? (v ? "Yes" : "No") : type === "money" ? inr(v) : String(v));
-function valueInput(c) {
-  const set = (v) => { c.value = v; };
-  if (c.type === "bool") return h("select", { onchange: (e) => set(e.target.value === "yes") }, h("option", { value: "yes", selected: !!c.value }, "Yes"), h("option", { value: "no", selected: !c.value }, "No"));
-  if (c.type === "date") return h("input", { type: "date", value: c.value || "", onchange: (e) => set(e.target.value) });
-  if (c.type === "money" || c.type === "number") return h("input", { type: "text", inputmode: "decimal", value: c.value ?? "", onchange: (e) => set(Number(String(e.target.value).replace(/[,₹\s]/g, "")) || 0) });
-  return h("input", { type: "text", value: c.value ?? "", onchange: (e) => set(e.target.value) });
-}
-function rowInput(c, f) {
-  const v = getPath(c.item, f.key);
-  const set = (x) => { const parts = f.key.split("."); let o = c.item; for (const k of parts.slice(0, -1)) o = o[k] ||= {}; o[parts.at(-1)] = x; };
-  const inp = f.type === "date" ? h("input", { type: "date", value: v || "", onchange: (e) => set(e.target.value) })
-    : f.type === "bool" ? h("input", { type: "checkbox", checked: !!v, onchange: (e) => set(e.target.checked) })
-    : f.type === "money" || f.type === "number" ? h("input", { type: "text", inputmode: "decimal", value: v ?? "", onchange: (e) => set(Number(String(e.target.value).replace(/[,₹\s]/g, "")) || 0) })
-    : f.type === "enum" ? h("select", { onchange: (e) => set(e.target.value) }, (f.options || []).map(([o, l]) => h("option", { value: o, selected: v === o }, l)))
-    : h("input", { type: "text", value: v ?? "", onchange: (e) => set(e.target.value) });
-  return h("label", { class: "mini" }, h("span", {}, f.label), inp);
-}
 function reviewCard(sec, pr) {
-  const tick = (c) => h("input", { type: "checkbox", checked: c.include, "aria-label": "Save this", onchange: (e) => { c.include = e.target.checked; } });
-  const rows = pr.changes.filter((c) => c.t !== "note");
+  const rows = realChanges(pr);
   return h("div", { class: `review${pr.ocr ? " review-ocr" : ""}` },
     h("div", { class: "review-head" }, h("strong", {}, pr.file), h("span", { class: "chip" }, pr.kind), pr.ocr ? h("span", { class: "regime-tag" }, "Check every digit") : null,
       h("span", { class: "muted" }, rows.length ? `${rows.length} item${rows.length > 1 ? "s" : ""} to check` : "nothing to save")),
     pr.ocr ? callout("warn", "Read from an image with text recognition. It can mistake digits (8 for 3, 1 for 7): compare each figure with the document before saving.") : null,
-    [...pr.notes, ...pr.changes.filter((c) => c.t === "note").map((c) => c.text)].filter(Boolean).map((n) => h("p", { class: "help" }, n)),
-    rows.length ? h("table", { class: "review-table" },
-      h("tr", { class: "th" }, h("td", {}, "Save"), h("td", {}, "What"), h("td", {}, "Read from the file"), h("td", {}, "Now"), h("td", {}, "Where it was found")),
-      rows.map((c) => c.t === "set" ? h("tr", {}, h("td", {}, tick(c)), h("td", {}, c.label), h("td", {}, valueInput(c)), h("td", { class: "muted" }, show(c.old, c.type)), h("td", { class: "src" }, c.src || ""))
-        : c.t === "add" ? h("tr", {}, h("td", {}, tick(c)), h("td", {}, h("strong", {}, `New in ${c.listName}`)),
-          h("td", { colspan: 2 }, h("details", {}, h("summary", {}, P.summarise(c)), h("div", { class: "mini-grid" }, (c.fields.length ? c.fields : []).map((f) => rowInput(c, f))))), h("td", { class: "src" }, c.src || ""))
-        : h("tr", {}, h("td", {}, tick(c)), h("td", {}, c.label || `${c.listName}`), h("td", { colspan: 3 },
-          c.t === "replace" ? `Replace the ${c.listName} list: ${c.count.added} new, ${c.count.updated} updated, ${c.count.removed} removed` : c.t === "drop" ? "" : c.summary || "")))) : null,
+    notesOf(pr).map((n) => h("p", { class: "help" }, n)),
+    rows.length ? changesTable(rows) : null,
     h("div", { class: "row" },
       rows.length ? h("button", { class: "btn btn-primary btn-sm", onclick: () => saveProposals(sec, pr.id) }, "Save ticked items") : null,
       h("button", { class: "btn btn-ghost btn-sm", onclick: () => { pending.set(pkey(sec.id), pend(sec.id).filter((p) => p !== pr)); if (pr.kind === "Rent receipts") rentReceipts.delete(pkey(sec.id)); rerender(); } }, rows.length ? "Discard" : "Remove")));
@@ -370,8 +346,8 @@ function overview(r) {
   ];
   return h("div", {},
     c ? card("Your tax", h("div", { class: "cards-2" },
-      h("div", { class: `regime${c.better === "new" ? " best" : ""}` }, h("div", { class: "muted" }, "New regime"), h("div", { class: "big" }, inr(c.new.summary.netTax)), c.better === "new" ? h("span", { class: "badge" }, "Lower") : null),
-      h("div", { class: `regime${c.better === "old" ? " best" : ""}` }, h("div", { class: "muted" }, "Old regime"), h("div", { class: "big" }, inr(c.old.summary.netTax)), c.better === "old" ? h("span", { class: "badge" }, "Lower") : null)),
+      h("div", { class: `regime${c.better === "new" ? " best" : ""}` }, h("div", { class: "muted" }, "New regime"), h("div", { class: "big" }, inr(c.new.summary.netTax)), c.better === "new" ? h("span", { class: "badge" }, c.oldAvailable ? "Lower" : "Applies") : null),
+      h("div", { class: `regime${c.better === "old" ? " best" : ""}` }, h("div", { class: "muted" }, "Old regime"), h("div", { class: "big" }, inr(c.old.summary.netTax)), c.better === "old" ? h("span", { class: "badge" }, "Lower") : !c.oldAvailable ? h("span", { class: "muted" }, "Not available for a late return") : null)),
       { sub: s ? `Using the ${eff} regime: ${s.payable >= 0 ? `${inr(s.payable)} still to pay` : `refund of ${inr(-s.payable)}`}.` : "" }) : null,
     gaps.length ? card(`Still to check (${gaps.length})`, h("ul", {}, gaps.map(([t, page]) => h("li", {}, t, " – ", h("a", { href: `#/${page}` }, "fix"))))) : callout("ok", "Nothing missing that the tool can spot."),
     card("What you entered", h("table", { class: "kv" }, lines.map(([k, v, page]) => h("tr", {}, h("td", {}, k), h("td", {}, v), h("td", {}, h("a", { href: `#/${page}` }, "Edit")))))));

@@ -10,7 +10,7 @@
 
 import { getPath, setPath, uid } from "./store.js";
 import { fieldsOf, blankOf, mergeRows, sheetName, pathOf } from "./sheets.js";
-import { form16ToEmployer } from "./importers/form16.js";
+import { form16ToEmployer, form16Excess } from "./importers/form16.js";
 
 let seq = 0;
 const cid = () => `c${++seq}`;
@@ -99,9 +99,12 @@ export function fromForm16(p, ret, year) {
       changes: [{ id: cid(), t: "object", path: "priorYear.form16", label: `Form 16 for ${p.taxYear} (reference)`, value: p, summary: `salary ${p.salary17_1}, TDS ${p.tds}`, include: true }] };
   }
   const i = findEmployer(ret, p.employer, p.tan);
-  const emp = form16ToEmployer(p, i >= 0 ? structuredClone(ret.salary.employers[i]) : {});
+  const was = i >= 0 ? structuredClone(ret.salary.employers[i]) : {};
+  const emp = form16ToEmployer(p, was), over = form16Excess(p, was);
   delete emp.id;
-  return { notes: ["Form 16 has no split of basic pay and HRA. For the old-regime HRA exemption, add a payslip too."],
+  const notes = ["Form 16 has no split of basic pay and HRA. For the old-regime HRA exemption, add a payslip too."];
+  if (over) notes.push(`The pay entered so far is ₹${Math.round(over).toLocaleString("en-IN")} more than Form 16 shows, so each part is reduced to match Form 16's total. Check basic pay and HRA against a payslip.`);
+  return { notes,
     changes: [...employerChanges(ret, i, emp, `Form 16 – ${p.employer}`), setChange(ret, "documents.form130", "have", "Documents: Form 16", "text")].filter(Boolean) };
 }
 
@@ -114,16 +117,24 @@ export function fromPayslip(p, ret, year) {
   const emp = { ...(i < 0 ? { name: p.employer || "Employer" } : {}), ...Object.fromEntries(Object.entries(p.projected).map(([k, v]) => [k, Math.round(v)])), professionalTax: Math.round(p.professionalTax) };
   const notes = ["A payslip is projected to March at this month's pay. Bonuses and raises still to come are not in it."];
   if (p.healthPremiumYtd) notes.push(`Health-insurance premium of ${Math.round(p.healthPremiumYtd)} deducted so far: add it under Deductions for the people it covers.`);
-  return { notes, changes: [...employerChanges(ret, i, emp, src), setChange(ret, "deductions.s123.epf", Math.round(p.epf + p.vpf), "Your EPF / VPF (80C)", "money", src)].filter(Boolean) };
+  return { notes, changes: [...employerChanges(ret, i, emp, src), setChange(ret, "deductions.s123.epf", Math.round(p.epf + p.vpf), "Your EPF / VPF (80C)", "money", src), setChange(ret, "documents.itcs", "have", "Documents: payslip", "text")].filter(Boolean) };
 }
 
-export function fromItr(p, ret) {
+export function fromItr(p, ret, year) {
   const cf = p.carryForward || {};
+  const notes = ["Last year's figures are used for losses carried forward and for checks; this year's amounts are entered separately."];
+  const lastYear = year ? `${Number(year.slice(0, 4)) - 1}-${year.slice(2, 4)}` : "";
+  const useLosses = cf.read !== false && !(lastYear && p.taxYear && p.taxYear !== lastYear);
+  if (cf.read === false) notes.push("The losses carried forward (Schedule CFL) could not be read, so those fields are left as they are. If that return has any, type them in on Capital gains.");
+  else if (!useLosses) notes.push(`This return is for ${p.taxYear}, not ${lastYear}, so its losses are not copied: use the return for ${lastYear}.`);
   const changes = [
     { id: cid(), t: "object", path: "priorYear.itr", label: `Last year's ${p.form} (AY ${p.assessmentYear})`, value: p, summary: `${p.regime} regime, total income ${p.totalIncome}, ${p.refund ? `refund ${p.refund}` : `paid ${p.payable}`}`, include: true },
+    ...(!useLosses ? [] : [
     setChange(ret, "capitalGains.broughtForward.hpLoss", cf.hpLoss || 0, "House-property loss brought forward", "money", "Schedule CFL"),
     setChange(ret, "capitalGains.broughtForward.stcl", cf.stcl || 0, "Short-term capital loss brought forward", "money", "Schedule CFL"),
     setChange(ret, "capitalGains.broughtForward.ltcl", cf.ltcl || 0, "Long-term capital loss brought forward", "money", "Schedule CFL"),
+    ]),
+    setChange(ret, "documents.prevReturn", "have", "Documents: last year's return", "text"),
   ];
   // personal details: only fill what is still blank
   const P = p.person || {};
@@ -133,14 +144,14 @@ export function fromItr(p, ret) {
   const hp = p.property;
   if (hp?.address && !(ret.houseProperties || []).some((h) => (h.name || "").toLowerCase().slice(0, 20) === hp.address.toLowerCase().slice(0, 20)))
     changes.push(addChange("houseProperties", { name: hp.address, use: hp.letOut ? "let" : "self", share: hp.share || 100 }, "Schedule HP (this year's rent and interest still to be entered)"));
-  return { notes: ["Last year's figures are used for losses carried forward and for checks; this year's amounts are entered separately."], changes: changes.filter(Boolean) };
+  return { notes, changes: changes.filter(Boolean) };
 }
 
 export function fromAis(a, ret, year) {
   const notes = [];
   if (a.fy && a.fy !== year) notes.push(`This ${a.kind} is for FY ${a.fy}, not ${year}.`);
   notes.push("The AIS is not copied into your income: it is kept for the comparison on the AIS step.");
-  return { notes, changes: [{ id: cid(), t: "object", path: "ais", label: `${a.kind}${a.fy ? ` FY ${a.fy}` : ""}`, value: { ...a, at: new Date().toISOString().slice(0, 10) }, summary: `${Object.keys(a.values).length} kinds of income found`, include: true }] };
+  return { notes, changes: [{ id: cid(), t: "object", path: "ais", label: `${a.kind}${a.fy ? ` FY ${a.fy}` : ""}`, value: { ...a, at: new Date().toISOString().slice(0, 10) }, summary: `${Object.keys(a.values).length} kinds of income found`, include: true }, setChange(ret, "documents.ais", "have", "Documents: AIS", "text")].filter(Boolean) };
 }
 
 // all rent receipts uploaded so far → one set of figures
@@ -167,6 +178,11 @@ export function fromZerodha(res, ret) {
       ...res.txns.map((t) => addChange("capitalGains", t, `Tradewise Exits: ${t.description}`)),
     ].filter(Boolean),
   };
+}
+
+// rows read from this app's own CSV layout: only new ones are added, so loading the same file twice changes nothing
+export function fromRows(key, rows, ret, name) {
+  return { notes: [], changes: fromFound({ [key]: { key, rows: rows.map((r, i) => ({ ...r, _src: `${name}, row ${i + 2}` })), synced: false } }, ret) };
 }
 
 // ------------------------------------------------------------------ apply

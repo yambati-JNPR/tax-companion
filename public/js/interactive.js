@@ -32,14 +32,15 @@ export function regimeBars(c, { key = "bars" } = {}) {
   const max = Math.max(c.old.summary.grossTax, c.new.summary.grossTax, 1);
   const row = (reg) => {
     const s = c[reg].summary, win = c.better === reg;
+    const tag = win ? (c.oldAvailable ? "lower" : "applies") : reg === "old" && !c.oldAvailable ? "not available: late return" : "";
     return h("div", { class: `rbar ${win ? "win" : ""}` },
-      h("div", { class: "rbar-label" }, h("strong", {}, reg === "new" ? "New regime" : "Old regime"), win ? h("span", { class: "tag" }, "lower") : null),
+      h("div", { class: "rbar-label" }, h("strong", {}, reg === "new" ? "New regime" : "Old regime"), tag ? h("span", { class: "tag" }, tag) : null),
       h("div", { class: "rbar-track" }, parts(s).filter(([, v]) => v > 0).map(([lbl, v, cls]) =>
         h("div", { class: `rbar-seg ${cls}`, style: `--w:${(100 * v / max).toFixed(2)}%`, title: `${lbl}: ${inr(v)}` }))),
       animNum(`${key}-${reg}`, s.netTax, { class: "rbar-val" }));
   };
   return h("div", { class: "rbars" }, row("new"), row("old"),
-    h("div", { class: "rbar-legend" }, [["tax", "Tax on slabs"], ["sur", "Surcharge"], ["cess", "Cess 4%"]].map(([c2, l]) => h("span", {}, h("i", { class: `dot ${c2}` }), l))));
+    h("div", { class: "rbar-legend" }, [["tax", "Tax on slabs"], ["sur", "Surcharge"], ["cess", "Cess"]].map(([c2, l]) => h("span", {}, h("i", { class: `dot ${c2}` }), l))));
 }
 
 export function incomeMix(s) {
@@ -60,7 +61,7 @@ const LEVERS = (r) => {
     { k: "ppf", label: "PPF / ELSS / other s.123", max: 150000, step: 5000, get: (x) => n(x.deductions.s123.ppf) + n(x.deductions.s123.elss), set: (x, v) => { x.deductions.s123.ppf = v; x.deductions.s123.elss = 0; }, cite: "s.123" },
     { k: "health", label: "Health insurance – self & family", max: 50000, step: 2500, get: (x) => n(x.deductions.s126?.selfPremium), set: (x, v) => { x.deductions.s126 = { ...(x.deductions.s126 || {}), selfPremium: v, selfPremiumYears: 1 }; }, cite: "s.126" },
     { k: "rent", label: "Rent per month", max: 150000, step: 500, get: (x) => n(x.salary.rent?.monthlyRent), set: (x, v) => { x.salary.rent = { months: 12, ...(x.salary.rent || {}), monthlyRent: v }; }, cite: "r.279" },
-    basic ? { k: "empNps", label: "Employer NPS (% of basic)", max: 14, step: 0.5, unit: "%", init: curNpsPct, get: () => curNpsPct, set: (x, v) => {
+    basic ? { k: "empNps", label: "Employer NPS (% of basic)", max: ACT.salary.employerNpsPct.new / 100, step: 0.5, unit: "%", init: curNpsPct, get: () => curNpsPct, set: (x, v) => {
       const tot = basic; const want = Math.round(tot * v / 100); const e = x.salary.employers[0]; const d = want - x.salary.employers.reduce((a, em) => a + n(em.employerNps), 0);
       e.employerNps = n(e.employerNps) + d; e.otherAllowances = Math.max(0, n(e.otherAllowances) - d); }, cite: "s.124(1)" } : null,
     { k: "extra", label: "Extra income (bonus, interest…)", max: 2000000, step: 10000, get: () => 0, set: (x, v) => { x.otherSources = { ...(x.otherSources || {}), otherIncome: n(x.otherSources?.otherIncome) + v }; }, cite: "s.92" },
@@ -79,7 +80,7 @@ export function whatIf() {
     for (const l of lv) if (vals[l.k] !== (l.init ?? l.get(r))) l.set(x, vals[l.k]);
     const c = compareRegimes(x);
     if (out.childElementCount) out.classList.add("live");
-    const bestNow = Math.min(c.old.summary.netTax, c.new.summary.netTax), bestBase = Math.min(base.old.summary.netTax, base.new.summary.netTax);
+    const bestNow = c[c.better].summary.netTax, bestBase = base[base.better].summary.netTax;
     const d = bestNow - bestBase;
     out.replaceChildren(
       regimeBars(c, { key: "wi" }),
@@ -99,12 +100,12 @@ export function whatIf() {
   });
   draw();
   const apply = () => {
-    store.update((x) => { x.deductions.s123 = { ...(x.deductions.s123 || {}) }; for (const l of lv) if (l.k !== "extra" && vals[l.k] !== (l.init ?? l.get(r))) l.set(x, vals[l.k]); });
+    store.update((x) => { x.deductions.s123 = { ...(x.deductions.s123 || {}) }; for (const l of lv) if (l.k !== "extra" && vals[l.k] !== (l.init ?? l.get(r))) l.set(x, vals[l.k]); }, "What-if sliders");
     toast("Applied to the return (the 'extra income' slider is only for exploring).");
   };
   return h("section", { class: "card wi" },
     h("header", {}, h("div", {}, h("h3", {}, "Try it: what if…"), h("p", { class: "sub" }, "Drag the sliders. Both regimes are recalculated in full each time. Nothing is saved until you apply it.")),
-      h("div", { class: "card-actions" }, h("button", { class: "btn btn-ghost btn-sm", onclick: () => store.update(() => {}) }, "Reset"), h("button", { class: "btn btn-primary btn-sm", onclick: apply }, "Apply to return"))),
+      h("div", { class: "card-actions" }, h("button", { class: "btn btn-ghost btn-sm", onclick: () => store.refresh() }, "Reset"), h("button", { class: "btn btn-primary btn-sm", onclick: apply }, "Apply to return"))),
     h("div", { class: "card-body wi-grid" }, h("div", { class: "wi-sliders" }, sliders), out));
 }
 

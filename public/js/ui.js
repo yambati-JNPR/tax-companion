@@ -1,6 +1,7 @@
 // Small DOM helpers and form controls bound to the store.
 import { store, getPath, setPath, uid } from "./store.js";
-import { compareRegimes } from "./engine/compute.js";
+import { compareRegimes, regimeInUse } from "./engine/compute.js";
+import { parseAmount } from "./engine/money.js";
 
 // ---------- regime context, cached for one render (store.version changes on every edit)
 let ctx = { v: -1 };
@@ -14,9 +15,8 @@ function regimeCtx() {
 }
 // The regime the return is computed in: the one chosen on "About the person", or the cheaper one.
 export function effectiveRegime() {
-  const r = store.ret.filing?.regime;
-  if (r === "old" || r === "new") return r;
-  return regimeCtx().c?.better || "new";
+  const c = regimeCtx().c;
+  return c ? regimeInUse(store.ret, c) : "new";
 }
 export function regimeTotals() { return regimeCtx().c; }
 // Tax saved by the amount at `path`: the full computation re-run with that field at 0, in both regimes.
@@ -125,11 +125,23 @@ export function citeChips(cite) {
 }
 
 // ---------- form controls ----------
+// An amount that can't be read is not saved as 0: the box turns red, says so, and the return keeps the old figure.
+function refuse(input, typed) {
+  const wrap = input.closest(".field") || input.parentElement;
+  wrap.classList.add("need");
+  input.setAttribute("aria-invalid", "true");
+  wrap.querySelector(".bad-amount")?.remove();
+  wrap.append(h("div", { class: "req-msg bad-amount", role: "alert" }, `Not saved: "${typed}" is not a number. Type digits only, e.g. 1200000 or 12,00,000.`));
+}
 function onChange(path, cast) {
   return (e) => {
     const t = e.target;
     let v = t.type === "checkbox" ? t.checked : t.value;
-    if (cast === "money" || cast === "number") v = v === "" ? 0 : Number(String(v).replace(/[,₹\s]/g, ""));
+    if (cast === "money" || cast === "number") {
+      const x = parseAmount(v);
+      if (x === null) { refuse(t, v); return; }
+      v = x;
+    }
     store.update((r) => setPath(r, path, v));
   };
 }

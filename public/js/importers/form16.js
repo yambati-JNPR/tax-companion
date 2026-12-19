@@ -71,15 +71,28 @@ export function parseForm16(raw) {
 
 // Turn a parsed Form 16 into this tool's employer record. Form 16 does not split basic / HRA, so those stay
 // for the user to add from a payslip (only needed for the old-regime HRA exemption).
+// Form 16 is the final word on the total: if the split already entered (say, projected from a payslip) adds up to more
+// than its salary figure, every part is scaled down so the total matches. form16Excess() says by how much it was over.
+const PARTS = ["basic", "da", "hra", "lta", "bonus", "leaveEncashment"];
+const partsOf = (e) => PARTS.reduce((a, k) => a + (Number(e[k]) || 0), 0);
+const splitTotal = (f) => Math.max(0, f.salary17_1 - f.employerNps); // salary 17(1) includes employer NPS; that is kept separately
+export const form16Excess = (f, existing = {}) => Math.max(0, Math.round((partsOf(existing) - splitTotal(f)) * 100) / 100);
+function fitParts(f, existing) {
+  const total = splitTotal(f), known = partsOf(existing);
+  if (!known || known <= total) return {};
+  const out = {};
+  let left = total;
+  const used = PARTS.filter((k) => Number(existing[k]));
+  used.forEach((k, i) => { out[k] = i === used.length - 1 ? Math.round(left * 100) / 100 : Math.round(existing[k] * total / known); left -= out[k]; });
+  return out;
+}
 export function form16ToEmployer(f, existing = {}) {
   const otherPerq = Math.max(0, f.perquisites - f.stockPerquisite);
-  const knownParts = ["basic", "da", "hra", "lta", "bonus"].reduce((a, k) => a + (Number(existing[k]) || 0), 0);
   return {
-    ...existing,
+    ...existing, ...fitParts(f, existing),
     name: f.employer || existing.name || "Employer",
     tan: f.tan || existing.tan || "",
-    // salary 17(1) includes employer NPS; keep NPS separate (it is deducted under s.124(1)).
-    otherAllowances: Math.max(0, f.salary17_1 - f.employerNps - knownParts),
+    otherAllowances: Math.max(0, Math.round((splitTotal(f) - partsOf(existing)) * 100) / 100),
     perquisites: otherPerq,
     rsuPerquisite: f.stockPerquisite,
     profitsInLieu: f.profitsInLieu,
@@ -87,6 +100,7 @@ export function form16ToEmployer(f, existing = {}) {
     professionalTax: f.professionalTax,
     exemptLta: f.exLta,
     exemptOther: f.exSpecial + f.exOther,
+    exemptRetirement: (f.exGratuity || 0) + (f.exPension || 0) + (f.exLeave || 0), // act:19(1) Table Sl. 3-14, both regimes
     tds: f.tds,
     source: `Form 16 ${f.assessmentYear ? "AY " + f.assessmentYear : f.taxYear}`,
   };
@@ -102,9 +116,10 @@ export function parseItr(raw) {
   const filed = (t.match(/Date of Filing\s*:\s*([\d]{2}-[A-Za-z]{3}-\d{4})/) || [])[1] || "";
   const A = (re, o) => amountAfter(t, re, { last: true, ...o });
   // Schedule CFL row "Total loss carried forward to future years": HP, STCL, LTCL, race horses
-  let cfl = { hpLoss: 0, stcl: 0, ltcl: 0 };
+  // read: false = the row was not found, so nothing is known about the losses (not the same as no losses)
+  let cfl = { hpLoss: 0, stcl: 0, ltcl: 0, read: false };
   const cf = t.match(/Total loss carried\s*\n?\s*xii\s+([\d,]+)\s+([\d,]+)\s+([\d,]+)/) || t.match(/xii\s+([\d,]+)\s+([\d,]+)\s+([\d,]+)\s+[\d,]+\s*\n?\s*forward to future/);
-  if (cf) cfl = { hpLoss: num(cf[1]), stcl: num(cf[2]), ltcl: num(cf[3]) };
+  if (cf) cfl = { hpLoss: num(cf[1]), stcl: num(cf[2]), ltcl: num(cf[3]), read: true };
   // Schedule FA: rows start with a serial number and a country code like "2-United States" / "2 - UNITED STATES"
   const faStart = t.search(/SCHEDULE FA/i), faEnd = t.search(/SCHEDULE 5A|SCHEDULE AL|Schedule of Assets and Liabilities/i);
   const faText = faStart >= 0 ? t.slice(faStart, faEnd > faStart ? faEnd : faStart + 8000) : "";

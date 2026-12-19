@@ -11,22 +11,26 @@ npm start            # http://127.0.0.1:4317 – local only
 npm test             # engine tests (hand-worked cases)
 ```
 
-No dependencies beyond Node. Your data is stored only in your browser's localStorage; export a JSON backup from Settings.
+No dependencies beyond Node. Optional tools: `brew install poppler` to read PDFs, and `brew install qpdf` to open
+password-protected ones (AIS, TIS, Form 26AS).
+
+Your data is stored only in your browser's localStorage, as plain text, so keep FileVault on (Settings shows whether it is).
+Back up from Settings, with a password.
 
 ## What's inside
 
 | Part | What it does |
 |---|---|
 | **Law library** | All 536 sections + 16 schedules of the Act, 333 rules + 2 appendices of the 2026 Rules, and the 1962 Rules, exactly as printed. Search, cross-reference links, amendment footnotes kept separate (they quote *old* wording), and a link to the exact page of the original PDF. |
-| **Plain-English layer** | Summaries of ~60 key provisions, topic guides (regime choice, RSUs, your flat, shares, deadlines, advance tax, rent) and an old→new section map (80C → 123, 24(b) → 22, 112A → 198 …). |
+| **Plain-English layer** | Summaries of ~60 key provisions, topic guides (regime choice, RSUs, buying a home, shares, deadlines, advance tax, rent) and an old→new section map (80C → 123, 24(b) → 22, 112A → 198 …). |
 | **Return inputs** | Profile, salary & RSU vests, house property (with purchase TDS / stamp-duty checks), capital gains (CSV import, RSU vest lots, USD × TT rate), other & foreign income, foreign assets, deductions, taxes paid. |
 | **Importers** | Zerodha Console Tax P&L (.xlsx) on the Capital gains page – read locally, re-import replaces the previous import. CSV for any other broker. |
-| **Engine** | `public/js/engine/` – pure functions, both regimes, every line carries the provision that produced it. |
+| **Engine** | `public/js/engine/` – pure functions, both regimes, every line carries the provision that produced it. Amounts are whole paise and rates whole basis points (`money.js`), so nothing depends on floating-point rounding. |
 | **Results** | Side-by-side computation, return worksheet grouped by ITR schedule, advance-tax planner, checklist. |
 
 ## Where each number comes from
 
-`public/js/engine/rates.js` lists every figure with its source:
+`public/js/engine/rates.js` lists every figure with its source, by tax year (`RATES["2026-27"]`). A year with no entry is refused rather than computed with another year's rates:
 
 - `act:` / `rules:` – read from your books (section/rule cited).
 - `finance:` – Finance Act, 2026: old-regime slabs (First Schedule Part I-B Para A), surcharge (Para F; s.3(4)(b) Sl. 10 for the new regime) and cess (s.3(15)). Checked against the Gazette text; chips open the exact PDF page.
@@ -44,15 +48,16 @@ A coverage check during development matched source and parsed word counts to wit
 ## Known limits
 
 - Individuals only (no business/profession income, firms, companies, trusts).
-- Rates are for tax year 2026-27; a later year needs that year's Finance Act (edit in Settings).
+- Rates are for tax year 2026-27. To add a later year, add its entry to `RATES` from that year's Act and Finance Act, with tests.
+- Rupee limits in s.82, 85 and 86 are counted over all sales of the year; the other conditions of those sections are for you to check.
 - SBI TT buying rates (rule 206) must be entered per transaction – check them against SBI's published card rates.
 - The ITR forms themselves are prescribed separately (s.263(2), rule 164) and are not in the books; the worksheet groups figures the way past forms did.
 - Not professional advice. Review with a chartered accountant before filing.
 
 ## Your own data
 
-`private/my-return-2026-27.json` is a backup of the return built from your documents (Settings → Import a return).
-`private/` is git-ignored. The browser copy lives in localStorage on this computer only.
+`private/` is git-ignored: keep backups there, never in a tracked folder. The browser copy lives in localStorage on this computer only.
+Example figures in the code (`sample.js`, tests) are invented; keep it that way.
 
 ## Using it for anyone (v2)
 
@@ -74,7 +79,7 @@ A coverage check during development matched source and parsed word counts to wit
 - Fields that count only in the old regime carry an **Old regime only** badge and are faded when the return uses the new regime.
 - Deduction and exemption fields show **Saves ₹X**: the full computation re-run with that field at zero, in both regimes (`savingFor` in `ui.js`).
 - Labels are plain English with the familiar old section names (80C, 80D, 24(b)…); the new sections stay in the chips.
-- **AIS check** reads the AIS or TIS PDF from the portal (password: PAN in small letters + date of birth DDMMYYYY, tried automatically from About the person) and compares each kind of income with the return. Reader: `public/js/importers/ais.js`.
+- **AIS check** reads the AIS or TIS PDF from the portal (password: PAN in small letters + date of birth DDMMYYYY, tried automatically from About the person and handed to `qpdf` through standard input, never on a command line) and compares each kind of income with the return. Reader: `public/js/importers/ais.js`.
 
 ## Excel and PDF
 
@@ -83,6 +88,14 @@ A coverage check during development matched source and parsed word counts to wit
 - **Save as PDF** prints the same tables (choose "Save as PDF" in the print dialog).
 - Importing last year's filed ITR (PDF) also adds the house from Schedule HP if it is not there yet.
 - Code: `public/js/sheets.js` (columns, aliases, merge rules), `public/js/importers/xlsx-write.js` (writer); tests in `test/sheets.test.js`.
+
+## Checks on every import, history and several tabs
+
+- Nothing read from a file is saved until you have seen it next to the figure it would replace (`review.js`). Amounts that can't be read are refused, never saved as 0. Every import has an **Undo**.
+- If Form 16 shows less pay than the split already entered (for example from a payslip projection), the parts are reduced to match Form 16 and the app says so.
+- Loading the same file twice adds nothing; identical lots inside one file are all kept.
+- **Change history** (Settings): every change with its time, source, old and new value. The app only ever adds to it, keeps the last 5,000 changes per return, and masks PAN, date of birth and account numbers. It lives in this browser, so it is a record for you, not tamper-proof evidence.
+- Open the app in several tabs if you like: each takes in what the others saved before it writes.
 
 ## Limits shown on the input pages
 

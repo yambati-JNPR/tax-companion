@@ -529,3 +529,11 @@ input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border-radius: 
 .question h2 { font-size: 1.55rem; letter-spacing: -.025em; }
 .question .big-btn { min-width: 8rem; padding: .8rem 1.4rem; font-size: 1.05rem; border-radius: 12px; }
 .progress-row .progress-bar { background: var(--grad); }
+
+/* dialogs for checking an import */
+.dialog { width: min(920px, 94vw); max-height: 88vh; overflow: auto; }
+.dialog-input { font: inherit; width: 100%; padding: .45rem .6rem; margin: .4rem 0; }
+.dialog-buttons { position: sticky; bottom: 0; background: var(--panel); padding: .6rem 0; }
+.save-error { background: var(--neg); color: #fff; padding: .6rem 1rem; font-weight: 600; }
+.history td { vertical-align: top; word-break: break-word; }
+.history td:first-child { width: auto; min-width: 8rem; text-align: left; }
