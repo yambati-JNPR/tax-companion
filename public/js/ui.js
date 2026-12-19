@@ -139,7 +139,11 @@ export function citeChips(cite) {
 
 // ---------- form controls ----------
 // An amount that can't be read is not saved as 0: the box turns red, says so, and the return keeps the old figure.
-function refuse(input, message) {
+// What was typed and why it wasn't saved stay on show until it is corrected or the person leaves the page.
+const refused = new Map(); // path → { typed, message }
+export const forgetRefused = () => refused.clear();
+function refuse(input, message, path) {
+  if (path) refused.set(path, { typed: input.type === "date" ? null : input.value, message });
   const wrap = input.closest(".field") || input.parentElement;
   wrap.classList.add("need");
   input.setAttribute("aria-invalid", "true");
@@ -150,21 +154,21 @@ function refuse(input, message) {
 // those redraws the box and throws away what was typed. So a typed date is saved when the person leaves the box or
 // presses Enter; a date picked from the calendar is saved at once.
 const FIRST_YEAR = "1900";
-const yearError = (v) => (v && v < FIRST_YEAR ? "Check the year: type all four digits, e.g. 1992." : "");
+export const yearError = (v) => (v && v < FIRST_YEAR ? "Check the year: type all four digits, e.g. 1992." : "");
 export const dobError = (v) => yearError(v) || (v > today() ? "This date is in the future." : "");
 function dateInput({ id, path, value, min }) {
   let typing = false;
   const save = (t) => {
     const leaving = document.activeElement !== t; // false when only the window lost focus: the person may still be typing
     const problem = t.validity.badInput ? "Not saved: the date isn't complete." : yearError(t.value) && `Not saved. ${yearError(t.value)}`;
-    if (problem) { if (leaving || !typing) refuse(t, problem); return; }
-    typing = false;
+    if (problem) { if (leaving || !typing) { typing = false; delete t.dataset.typing; refuse(t, problem, path); } return; }
+    typing = false; delete t.dataset.typing; refused.delete(path);
     if (t.value !== (value ?? "")) store.update((r) => setPath(r, path, t.value));
     else { const wrap = t.closest(".field"); wrap?.querySelector(".bad-amount")?.remove(); if (wrap && !wrap.querySelector(".req-msg")) { wrap.classList.remove("need"); t.removeAttribute("aria-invalid"); } }
   };
   return h("input", { id, type: "date", value: value ?? "", min, max: "9999-12-31", // four-digit years only
-    onkeydown: (e) => { if (e.key === "Enter") { typing = false; save(e.target); } else if (e.key !== "Tab") typing = true; },
-    onpointerdown: () => { typing = false; }, onchange: (e) => { if (!typing) save(e.target); }, onblur: (e) => save(e.target) });
+    onkeydown: (e) => { if (e.key === "Enter") { typing = false; save(e.target); } else if (e.key !== "Tab" && e.key !== "Shift") { typing = true; e.target.dataset.typing = "1"; } },
+    onpointerdown: (e) => { if (!e.target.validity.badInput && e.target.value === (value ?? "")) { typing = false; delete e.target.dataset.typing; } }, onchange: (e) => { if (!typing) save(e.target); }, onblur: (e) => save(e.target) });
 }
 function onChange(path, cast) {
   return (e) => {
@@ -172,11 +176,36 @@ function onChange(path, cast) {
     let v = t.type === "checkbox" ? t.checked : t.value;
     if (cast === "money" || cast === "number") {
       const x = parseAmount(v);
-      if (x === null) { refuse(t, `Not saved: "${v}" is not a number. Type digits only, e.g. 1200000 or 12,00,000.`); return; }
+      if (x === null) { refuse(t, `Not saved: "${v}" is not a number. Type digits only, e.g. 1200000 or 12,00,000.`, path); return; }
+      const no = impossible(path, x);
+      if (no) { refuse(t, `Not saved. ${no}`, path); return; }
       v = x;
     }
+    refused.delete(path);
     store.update((r) => setPath(r, path, v));
   };
+}
+// Numbers that can't be right whatever the case. They are refused; one that is already saved is pointed out.
+const RANGES = [[/^salary\.rent\.months$/, 1, 12, "Enter the months in this tax year, 1 to 12."], [/\.share$/, 1, 100, "Enter your share as a percentage, 1 to 100."],
+  [/\.preConstructionYearIndex$/, 1, 5, "Enter 1 to 5."], [/\.dtaaRate$/, 0, 100, "Enter a percentage, 0 to 100."], [/PremiumYears$/, 1, 30, "Enter the years the premium covers, 1 or more."]];
+export function impossible(path, v) {
+  if (v == null || v === "") return "";
+  const r = RANGES.find(([re]) => re.test(path));
+  if (r && Number(v) !== 0) return Number(v) < r[1] || Number(v) > r[2] ? r[3] : "";
+  return Number(v) < 0 ? "An amount here can't be negative." : "";
+}
+// Dates that don't fit the tax year or each other. They are saved, with a note beside them.
+export function dateNote(path, v, ret = store.ret) {
+  if (!v) return "";
+  if (yearError(v)) return yearError(v);
+  const y = Number(String(ret.profile?.taxYear || store.year).slice(0, 4)), from = `${y}-04-01`, to = `${y + 1}-03-31`, inYear = v >= from && v <= to;
+  if (/^taxesPaid\.advance\./.test(path)) return inYear ? "" : `Advance tax for this year is paid from 1 April ${y} to 31 March ${y + 1}.${v > to ? " Enter a later payment under self-assessment tax." : ""}`;
+  if (/^taxesPaid\.selfAssessment\./.test(path)) return v > to ? "" : `Tax paid before 1 April ${y + 1} is advance tax. Enter it there.`;
+  if (/^(rsuVests|foreignIncome)\.\d+\.date$|^otherSources\.dividendsDate$/.test(path)) return inYear ? "" : `This is outside the tax year (1 April ${y} to 31 March ${y + 1}).`;
+  if (path === "filing.plannedDate") return v > to ? "" : `A return for this year can be filed only from 1 April ${y + 1}.`;
+  const sale = /^(capitalGains\.transactions\.\d+)\.(acquired|sold)$/.exec(path);
+  if (sale) { const t = getPath(ret, sale[1]); return t?.acquired && t.sold && t.acquired > t.sold ? "The sale date is before the purchase date. Check both." : ""; }
+  return "";
 }
 
 // ---------- limits ----------
@@ -217,7 +246,7 @@ export const PAN_RE = /^[A-Z]{5}\d{4}[A-Z]$/;
 export function field({ path, label, type = "money", help, cite, options, placeholder, min, step, readonly, base, limit, oldOnly, saves, required }) {
   const lim = type === "money" ? normLimit(limit) : null;
   const root = base || store.ret;
-  const val = getPath(root, path);
+  const val = getPath(root, path), no = base ? null : refused.get(path);
   const id = "f-" + path.replace(/\./g, "-");
   let input;
   if (type === "select") {
@@ -233,16 +262,16 @@ export function field({ path, label, type = "money", help, cite, options, placeh
     const isNum = type === "money" || type === "number";
     input = h("input", {
       id, type: isNum ? "text" : type, inputmode: isNum ? "decimal" : null,
-      value: isNum ? (val ? String(val) : "") : val ?? "", placeholder: placeholder ?? (type === "money" ? "0" : ""),
+      value: no?.typed ?? (isNum ? (val ? String(val) : "") : val ?? ""), placeholder: placeholder ?? (type === "money" ? "0" : ""),
       onchange: onChange(path, type), readonly, min, step,
     });
   }
   const off = oldOnly && effectiveRegime() === "new";
   const missing = required && isBlank(val, type);
-  const bad = (!missing && typeof required === "function" ? required(val) : "") || (type === "date" ? yearError(val) : "");
+  const bad = (!missing && typeof required === "function" ? required(val) : "") || (type === "date" ? dateNote(path, val) : type === "money" || type === "number" ? impossible(path, val) : "");
   if (required) input.setAttribute("aria-required", "true");
   if (missing || bad) input.setAttribute("aria-invalid", "true");
-  const wrap = h("div", { class: `field field-${type}${oldOnly ? " old-only" : ""}${off ? " regime-off" : ""}${missing || bad ? " need" : ""}` },
+  const wrap = h("div", { class: `field field-${type}${oldOnly ? " old-only" : ""}${off ? " regime-off" : ""}${missing || bad || no ? " need" : ""}` },
     h("label", { for: id }, label, required ? h("span", { class: "req", title: "Required" }, " *") : null,
       oldOnly ? h("span", { class: "regime-tag", title: off ? "Your return uses the new regime, so this does not change your tax now" : "Counts only in the old regime" }, "Old regime only") : null,
       lim && (lim.cap || lim.tag) ? limitTag(lim) : null, cite ? h("span", { class: "chips" }, citeChips(cite)) : null),
@@ -251,7 +280,8 @@ export function field({ path, label, type = "money", help, cite, options, placeh
     lim ? limitNote(lim, val) : null,
     saves && type === "money" && !base ? savesLine(path, val, lim) : null,
     help ? h("div", { class: "help" }, help) : null,
-    missing ? h("div", { class: "req-msg" }, "Required") : bad ? h("div", { class: "req-msg" }, bad) : null);
+    missing ? h("div", { class: "req-msg" }, "Required") : bad ? h("div", { class: "req-msg" }, bad) : null,
+    no ? h("div", { class: "req-msg bad-amount", role: "alert" }, no.message) : null);
   return wrap;
 }
 

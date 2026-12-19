@@ -4,7 +4,7 @@
 //   askDialog({ … })           a question with any content → true / false
 //   askText({ … })             one text or password box → the text, or "" when cancelled
 import { getPath, setPath } from "./store.js";
-import { h, inr, callout, toast } from "./ui.js";
+import { h, inr, callout, toast, yearError } from "./ui.js";
 import { parseAmount } from "./engine/money.js";
 import * as P from "./proposals.js";
 
@@ -18,16 +18,25 @@ function amountBox(value, set) {
     last = x; set(x);
   } });
 }
+// a date box: read when the person leaves it, so half a date or half a year never replaces the one that was read
+function dateBox(value, set) {
+  let last = value || "";
+  return h("input", { type: "date", value: last, max: "9999-12-31", onblur: (e) => {
+    const t = e.target, why = t.validity.badInput ? "That date isn't complete" : yearError(t.value) ? "Type all four digits of the year" : "";
+    if (why) { toast(`${why}, so ${last || "no date"} is kept.`); t.value = last; return; }
+    if (t.value !== last) { last = t.value; set(last); }
+  } });
+}
 function valueInput(c) {
   const set = (v) => { c.value = v; };
   if (c.type === "bool") return h("select", { onchange: (e) => set(e.target.value === "yes") }, h("option", { value: "yes", selected: !!c.value }, "Yes"), h("option", { value: "no", selected: !c.value }, "No"));
-  if (c.type === "date") return h("input", { type: "date", value: c.value || "", onchange: (e) => set(e.target.value) });
+  if (c.type === "date") return dateBox(c.value, set);
   if (c.type === "money" || c.type === "number") return amountBox(c.value, set);
   return h("input", { type: "text", value: c.value ?? "", onchange: (e) => set(e.target.value) });
 }
 function rowInput(c, f) {
   const v = getPath(c.item, f.key), set = (x) => setPath(c.item, f.key, x);
-  const inp = f.type === "date" ? h("input", { type: "date", value: v || "", onchange: (e) => set(e.target.value) })
+  const inp = f.type === "date" ? dateBox(v, set)
     : f.type === "bool" ? h("input", { type: "checkbox", checked: !!v, onchange: (e) => set(e.target.checked) })
     : f.type === "money" || f.type === "number" ? amountBox(v, set)
     : f.type === "enum" ? h("select", { onchange: (e) => set(e.target.value) }, (f.options || []).map(([o, l]) => h("option", { value: o, selected: v === o }, l)))

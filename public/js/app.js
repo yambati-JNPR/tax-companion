@@ -1,5 +1,5 @@
 import { store } from "./store.js";
-import { h, inr, icon } from "./ui.js";
+import { h, inr, icon, forgetRefused } from "./ui.js";
 import * as V from "./views.js";
 import { renderLaw, peek } from "./law.js";
 import { documentsView } from "./documents.js";
@@ -147,22 +147,53 @@ async function render(fresh = false) {
 }
 
 window.addEventListener("hashchange", async () => {
+  forgetRefused();
   drawer.classList.remove("open"); drawer.setAttribute("aria-hidden", "true");
   await render(true); window.scrollTo(0, 0);
 });
 
-// Re-render after edits, keeping scroll position and focus (deferred so Tab moves focus first).
-store.subscribe(() => {
-  setTimeout(async () => {
-    const scroll = window.scrollY;
-    const focusId = document.activeElement?.id;
-    const { route } = parseHash();
-    if (route === "law") { drawBar(); return; }
-    await render();
-    window.scrollTo(0, scroll);
-    if (focusId) document.getElementById(focusId)?.focus();
-  }, 0);
-});
+// Redraw after every change without getting in the person's way. Redrawing replaces every box and button, so it waits
+//  - while a mouse button or finger is down: otherwise the button being clicked disappears and the click is lost;
+//  - while a box holds text that isn't saved yet: otherwise that text is lost (a document can finish reading, or another
+//    tab can save, at any moment).
+// Afterwards it puts back the focus, the selected text, open sections and the scroll position.
+let pressed = false, waiting = false;
+const unsaved = (el) => !!el && main.contains(el) && (el.dataset.typing === "1" || (el.matches("input[type=text], input:not([type]), textarea") && el.value !== (el.dataset.saved ?? el.defaultValue)));
+const FOCUSABLE = "a[href], button, input, select, textarea, summary";
+const labelOf = (el) => `${el.tagName}|${el.type || ""}|${el.getAttribute("aria-label") || (el.closest("label, summary, button, a") || el).textContent.trim().slice(0, 60)}`;
+function placeOf(el) { // how to find the same control after the redraw: by id, else the nth one with the same label
+  if (!el || el === document.body) return null;
+  const text = el.matches("input[type=text], textarea") ? [el.selectionStart, el.selectionEnd] : null;
+  if (el.id) return { id: el.id, text };
+  const key = labelOf(el);
+  return { key, text, nth: [...document.querySelectorAll(FOCUSABLE)].filter((x) => labelOf(x) === key).indexOf(el) };
+}
+function goTo(p) {
+  const el = p && (p.id ? document.getElementById(p.id) : [...document.querySelectorAll(FOCUSABLE)].filter((x) => labelOf(x) === p.key)[p.nth]);
+  if (!el || el === document.activeElement) return;
+  el.focus({ preventScroll: true });
+  if (p.text && el.matches("input[type=text], textarea")) el.setSelectionRange(...p.text);
+}
+const sections = () => { const seen = {}; return [...main.querySelectorAll("details:not(.fold)")].map((d) => { const t = d.querySelector("summary")?.textContent || ""; seen[t] = (seen[t] || 0) + 1; return [`${t}#${seen[t]}`, d]; }); };
+async function redraw() {
+  if (pressed || unsaved(document.activeElement)) { waiting = true; return; }
+  waiting = false;
+  if (parseHash().route === "law") { drawBar(); return; }
+  const scroll = window.scrollY, place = placeOf(document.activeElement), open = new Map(sections().map(([k, d]) => [k, d.open]));
+  await render();
+  for (const [k, d] of sections()) if (open.has(k)) d.open = open.get(k);
+  window.scrollTo(0, scroll);
+  goTo(place);
+}
+const soon = () => setTimeout(redraw, 0); // after Tab has moved the focus, and after the click that follows a release
+const release = () => { if (pressed) { pressed = false; if (waiting) soon(); } };
+store.subscribe(soon);
+document.addEventListener("pointerdown", () => { pressed = true; }, true);
+for (const t of ["pointerup", "pointercancel", "dragend"]) document.addEventListener(t, release, true);
+document.addEventListener("pointermove", (e) => { if (!e.buttons) release(); }, true); // released outside the window
+document.addEventListener("keydown", release, true);
+document.addEventListener("change", (e) => { if (e.target.matches("input[type=text], input:not([type]), textarea")) e.target.dataset.saved = e.target.value; else release(); }, true);
+document.addEventListener("focusout", () => { if (waiting) soon(); });
 
 // Citation chips and cross-references open in the side drawer; ctrl/cmd-click navigates.
 document.addEventListener("click", (e) => {

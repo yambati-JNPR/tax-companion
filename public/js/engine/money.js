@@ -4,12 +4,12 @@
 // Every multiplication or division rounds once, half away from zero, to the nearest paisa. Rounding to rupees and
 // to ₹10 happens only where the Act says so (round10P, act:516; floor100P, rules:269(c)).
 
-// A typed or imported amount → a number, or null when it can't be read. "1,23,456.50" and "₹ 5,000" are fine; "12 lakh" is not.
+// A typed or imported amount → a number, or null when it can't be read. "1,23,456.50", "₹ 5,000" and "Rs. 5,000/-" are fine; "12 lakh" is not.
 export function parseAmount(v) {
   if (v == null || v === "") return 0;
   if (typeof v === "number") return Number.isFinite(v) ? v : null;
   if (typeof v !== "string") return null;
-  const s = v.replace(/[,₹\s]/g, "");
+  const s = v.replace(/[,₹\s]/g, "").replace(/^(rs\.?|inr)(?=[\d.])/i, "").replace(/(?<=\d)\/-$/, "");
   if (s === "") return 0;
   return /^-?(\d+(\.\d*)?|\.\d+)$/.test(s) ? Number(s) : null;
 }
