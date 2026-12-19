@@ -2,7 +2,7 @@
 // screenshot), check what was read – each figure with the line it came from – fill in what is still missing,
 // then move on. The last step is an overview. After that the normal pages show everything for editing.
 import { store, getPath, uid } from "./store.js";
-import { h, inr, field, grid, card, callout, toast, regimeTotals, effectiveRegime, isBlank, PAN_RE, removeButton, removeEmpty, isEmptyItem, icon } from "./ui.js";
+import { h, inr, field, grid, card, callout, toast, regimeTotals, effectiveRegime, isBlank, PAN_RE, removeButton, removeEmpty, isEmptyItem, icon, dobError } from "./ui.js";
 import { changesTable, realChanges, notesOf } from "./review.js";
 import { DOCS, situationsOf } from "./documents.js";
 import { extractText, csvBook, aisCheck, start, UPLOAD_ACCEPT, rsuPerq } from "./views.js";
@@ -222,11 +222,10 @@ function docChecklist(sec, r) {
 // ------------------------------------------------------------------ required fields
 // Fields the return can't be right without. They carry a red * and the section can't be left until they're filled.
 const panCheck = (v) => (v && !PAN_RE.test(String(v).toUpperCase().trim()) ? "A PAN is 5 letters, 4 digits, 1 letter (e.g. ABCDE1234F)" : "");
-const dobCheck = (v) => (v && (v > new Date().toISOString().slice(0, 10) || v < "1900-01-01") ? "Check the date" : "");
 const fyCheck = (v) => { const y = Number(store.year.slice(0, 4)); return v && (v < `${y}-04-01` || v > `${y + 1}-03-31`) ? `Should be within the tax year (1 Apr ${y} – 31 Mar ${y + 1})` : ""; };
 // each entry: [path, label, type, check?]
 const REQUIRED = {
-  about: () => [["profile.name", "Name", "text"], ["profile.pan", "PAN", "text", panCheck], ["profile.dob", "Date of birth", "date", dobCheck], ["profile.city", "City you live in", "text"]],
+  about: () => [["profile.name", "Name", "text"], ["profile.pan", "PAN", "text", panCheck], ["profile.dob", "Date of birth", "date", dobError], ["profile.city", "City you live in", "text"]],
   salary: (r) => (!r.salary.employers.length ? [["salary.employers.0.name", "Add your employer (you said you earn a salary)", "text"]] : []).concat(r.salary.employers.flatMap((e, i) => [[`salary.employers.${i}.name`, `Employer ${i + 1}: name`, "text"],
     ...(num(e.basic) || num(e.otherAllowances) ? [] : [[`salary.employers.${i}.basic`, `${e.name || `Employer ${i + 1}`}: basic pay (or the full salary under other allowances)`, "money"]])])),
   rsu: (r) => r.rsuVests.flatMap((v, i) => [[`rsuVests.${i}.date`, `Vest ${i + 1}: date`, "date", fyCheck], [`rsuVests.${i}.shares`, `Vest ${i + 1}: shares`, "number"],

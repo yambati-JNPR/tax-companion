@@ -1,6 +1,6 @@
 // Page views. Each view returns a DOM node built from the current return in the store.
 import { store, getPath, setPath, uid } from "./store.js";
-import { h, inr, lakh, field, grid, card, listEditor, citeChips, callout, download, toast, capMeter, effectiveRegime, regimeTotals, PAN_RE, icon, esc } from "./ui.js";
+import { h, inr, lakh, field, grid, card, listEditor, citeChips, callout, download, toast, capMeter, effectiveRegime, regimeTotals, PAN_RE, dobError, icon, esc } from "./ui.js";
 import { reviewDialog, askDialog, askText, realChanges, notesOf } from "./review.js";
 import * as P from "./proposals.js";
 import { diffReturn, historyCsv } from "./audit.js";
@@ -405,6 +405,7 @@ export const fmtDate = (s) => parseDate(s)?.toLocaleDateString("en-IN", { day: "
 // compliance checks not tied to one regime
 export function complianceWarnings() {
   const r = R(), w = [];
+  if (r.profile?.dob && dobError(r.profile.dob)) w.push({ msg: "Your date of birth has an impossible year, so your age, and with it your tax slabs and limits, may be wrong. Correct it under Your details.", cite: "act:2(100)" });
   for (const p of r.houseProperties) {
     const chk = propertyTdsCheck(p);
     if (chk && chk.shortfall > 0) w.push({ msg: `${p.name || "Property"}: TDS deducted ${inr(chk.deducted)} is less than 1% of the higher of price and stamp duty value (${inr(chk.expected)}). Shortfall ${inr(chk.shortfall)} attracts interest; see the property page.`, cite: "act:393; act:398(3)" });
@@ -438,7 +439,7 @@ export function profile() {
     card("Personal", grid(
       field({ path: "profile.name", label: "Name", type: "text", required: true }),
       field({ path: "profile.pan", label: "PAN", type: "text", placeholder: "ABCDE1234F", help: "Stays on this computer. Also opens your AIS PDF.", required: panError }),
-      field({ path: "profile.dob", label: "Date of birth", type: "date", help: "60+ at any time in the year = senior citizen (higher limits).", cite: "act:2(100)", required: true }),
+      field({ path: "profile.dob", label: "Date of birth", type: "date", help: "60+ at any time in the year = senior citizen (higher limits).", cite: "act:2(100)", required: dobError }),
       field({ path: "profile.residency", label: "Residential status", type: "select", options: [["ROR", "Resident and ordinarily resident"], ["RNOR", "Resident but not ordinarily resident"], ["NR", "Non-resident"]], cite: "act:6" }),
       field({ path: "profile.employerType", label: "Employer type", type: "select", options: [["private", "Private / other"], ["govt", "Central or State Government"]], help: "Government employers' NPS contribution is deductible up to 14%.", cite: "act:124(1)" }),
       field({ path: "profile.disability", label: "Disability (self)", type: "select", options: [["none", "None"], ["normal", "Disability (40%+)"], ["severe", "Severe disability (80%+)"]], cite: "act:154" }),

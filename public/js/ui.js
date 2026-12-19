@@ -2,7 +2,7 @@
 import { store, getPath, setPath, uid } from "./store.js";
 import { compareRegimes, regimeInUse } from "./engine/compute.js";
 import { parseAmount } from "./engine/money.js";
-import { forFiling } from "./calendar.js";
+import { forFiling, today } from "./calendar.js";
 
 // ---------- regime context, cached for one render (store.version changes on every edit)
 let ctx = { v: -1 };
@@ -139,12 +139,32 @@ export function citeChips(cite) {
 
 // ---------- form controls ----------
 // An amount that can't be read is not saved as 0: the box turns red, says so, and the return keeps the old figure.
-function refuse(input, typed) {
+function refuse(input, message) {
   const wrap = input.closest(".field") || input.parentElement;
   wrap.classList.add("need");
   input.setAttribute("aria-invalid", "true");
   wrap.querySelector(".bad-amount")?.remove();
-  wrap.append(h("div", { class: "req-msg bad-amount", role: "alert" }, `Not saved: "${typed}" is not a number. Type digits only, e.g. 1200000 or 12,00,000.`));
+  wrap.append(h("div", { class: "req-msg bad-amount", role: "alert" }, message));
+}
+// A date box reports a "change" after every digit of the year: typing 1992 goes through 0001, 0019 and 0199. Saving any of
+// those redraws the box and throws away what was typed. So a typed date is saved when the person leaves the box or
+// presses Enter; a date picked from the calendar is saved at once.
+const FIRST_YEAR = "1900";
+const yearError = (v) => (v && v < FIRST_YEAR ? "Check the year: type all four digits, e.g. 1992." : "");
+export const dobError = (v) => yearError(v) || (v > today() ? "This date is in the future." : "");
+function dateInput({ id, path, value, min }) {
+  let typing = false;
+  const save = (t) => {
+    const leaving = document.activeElement !== t; // false when only the window lost focus: the person may still be typing
+    const problem = t.validity.badInput ? "Not saved: the date isn't complete." : yearError(t.value) && `Not saved. ${yearError(t.value)}`;
+    if (problem) { if (leaving || !typing) refuse(t, problem); return; }
+    typing = false;
+    if (t.value !== (value ?? "")) store.update((r) => setPath(r, path, t.value));
+    else { const wrap = t.closest(".field"); wrap?.querySelector(".bad-amount")?.remove(); if (wrap && !wrap.querySelector(".req-msg")) { wrap.classList.remove("need"); t.removeAttribute("aria-invalid"); } }
+  };
+  return h("input", { id, type: "date", value: value ?? "", min, max: "9999-12-31", // four-digit years only
+    onkeydown: (e) => { if (e.key === "Enter") { typing = false; save(e.target); } else if (e.key !== "Tab") typing = true; },
+    onpointerdown: () => { typing = false; }, onchange: (e) => { if (!typing) save(e.target); }, onblur: (e) => save(e.target) });
 }
 function onChange(path, cast) {
   return (e) => {
@@ -152,7 +172,7 @@ function onChange(path, cast) {
     let v = t.type === "checkbox" ? t.checked : t.value;
     if (cast === "money" || cast === "number") {
       const x = parseAmount(v);
-      if (x === null) { refuse(t, v); return; }
+      if (x === null) { refuse(t, `Not saved: "${v}" is not a number. Type digits only, e.g. 1200000 or 12,00,000.`); return; }
       v = x;
     }
     store.update((r) => setPath(r, path, v));
@@ -205,6 +225,8 @@ export function field({ path, label, type = "money", help, cite, options, placeh
       options.map(([v, l]) => h("option", { value: v, selected: String(val ?? "") === String(v) }, l)));
   } else if (type === "bool") {
     input = h("input", { id, type: "checkbox", checked: !!val, onchange: onChange(path) });
+  } else if (type === "date") {
+    input = dateInput({ id, path, value: val, min });
   } else if (type === "textarea") {
     input = h("textarea", { id, rows: 3, onchange: onChange(path), placeholder }, val ?? "");
   } else {
@@ -217,7 +239,7 @@ export function field({ path, label, type = "money", help, cite, options, placeh
   }
   const off = oldOnly && effectiveRegime() === "new";
   const missing = required && isBlank(val, type);
-  const bad = !missing && typeof required === "function" ? required(val) : "";
+  const bad = (!missing && typeof required === "function" ? required(val) : "") || (type === "date" ? yearError(val) : "");
   if (required) input.setAttribute("aria-required", "true");
   if (missing || bad) input.setAttribute("aria-invalid", "true");
   const wrap = h("div", { class: `field field-${type}${oldOnly ? " old-only" : ""}${off ? " regime-off" : ""}${missing || bad ? " need" : ""}` },

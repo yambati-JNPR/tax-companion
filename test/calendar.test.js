@@ -57,3 +57,9 @@ test("rule 164: ITR-1 for salary, interest, up to two houses and small long-term
   const h = (id) => ({ id, use: "self", share: 100 }); assert.equal(form({ houseProperties: [h("a"), h("b")] }).form, "ITR-1"); assert.equal(form({ houseProperties: [h("a"), h("b"), h("c")] }).form, "ITR-2");
   const rich = form({ salary: { employers: [{ name: "E", basic: 6000000 }], rent: {} } }); assert.equal(rich.form, "ITR-2"); assert.deepEqual(rich.why, ["your income is above ₹50 lakh"]);
 });
+test("a birth date needs a full year that is not in the future", async () => {
+  const { dobError } = await import("../public/js/ui.js");
+  assert.equal(dobError("1992-08-12"), ""); assert.equal(dobError(""), "");
+  for (const half of ["0001-08-12", "0019-08-12", "0199-08-12"]) assert.match(dobError(half), /all four digits/, half);
+  assert.match(dobError("2999-01-01"), /future/);
+});

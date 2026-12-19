@@ -2,7 +2,7 @@
 // pages use, so a figure typed in either place is the same figure. The app does not submit anything: the last step
 // hands over to the e-filing portal and records the date.
 import { store } from "./store.js";
-import { h, inr, icon, chip, tip, fold, field, grid, card, toast, callout, citeChips } from "./ui.js";
+import { h, inr, icon, chip, tip, fold, field, grid, card, toast, callout, citeChips, dobError } from "./ui.js";
 import { compareRegimes, regimeInUse } from "./engine/compute.js";
 import { ACT } from "./engine/rates.js";
 import * as V from "./views.js";
@@ -31,7 +31,7 @@ function details(form) {
     card(null, grid(
       field({ path: "profile.name", label: "Name as on PAN", type: "text", required: true }),
       field({ path: "profile.pan", label: "PAN", type: "text", placeholder: "ABCDE1234F", help: "Stays on this computer. It also opens your tax statement PDF.", required: V.panError }),
-      field({ path: "profile.dob", label: "Date of birth", type: "date", required: true }),
+      field({ path: "profile.dob", label: "Date of birth", type: "date", required: dobError }),
       field({ path: "profile.city", label: "City you live in", type: "text", required: true }))),
     h("section", { class: "card pad" }, h("div", { class: "card-top" }, h("h2", {}, "Your form"), chip("quiet", form.form)),
       h("p", {}, form.form === "ITR-1" ? "ITR-1 is the simplest form, made for salaried people with income up to ₹50 lakh." : `ITR-2, because ${form.why.join("; ")}.`),
