@@ -402,11 +402,20 @@ export function dedupeWarnings(ws) {
 }
 export const fmtDate = (s) => parseDate(s)?.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) || s;
 
+// A house loss is worked out in full, but only part of it, or none, can reduce other income. Says which, in words.
+export function hpNote(s, regime) {
+  if (!(s.hp < 0)) return "";
+  const loss = -s.hp, used = -s.hpCounted;
+  if (regime === "new") return `The house makes a loss of ${inr(loss)}. In the New regime none of it reduces your other income, and it isn't carried forward.`;
+  if (used >= loss) return `The house makes a loss of ${inr(loss)}. All of it reduces your other income.`;
+  return `The house makes a loss of ${inr(loss)}. Only ${inr(used)} reduces your other income this year (the limit is ${inr(ACT.houseProperty.lossSetOffCap.amount)}). The other ${inr(loss - used)} is carried forward for up to 8 years, against house income only.`;
+}
 // compliance checks not tied to one regime
 export function complianceWarnings() {
   const r = R(), w = [];
   if (r.profile?.dob && dobError(r.profile.dob)) w.push({ msg: "Your date of birth has an impossible year, so your age, and with it your tax slabs and limits, may be wrong. Correct it under Your details.", cite: "act:2(100)" });
   for (const p of r.houseProperties) {
+    if (p.use !== "self" && !num(p.annualRent) && !num(p.fairRent) && (num(p.interest) || num(p.preConstructionInterest))) w.push({ msg: `${p.name || "Your house"} is marked as ${p.use === "let" ? "rented out" : "empty (deemed let out)"} but has no rent. Enter the rent${p.use === "let" ? "" : " it could fetch"}. If you live in it, change how it was used: then at most ${inr(ACT.houseProperty.selfOccupiedInterestCap.amount)} of interest counts, and only in the old regime.`, cite: "act:21; act:22(2)" });
     const chk = propertyTdsCheck(p);
     if (chk && chk.shortfall > 0) w.push({ msg: `${p.name || "Property"}: TDS deducted ${inr(chk.deducted)} is less than 1% of the higher of price and stamp duty value (${inr(chk.expected)}). Shortfall ${inr(chk.shortfall)} attracts interest; see the property page.`, cite: "act:393; act:398(3)" });
   }
@@ -563,8 +572,10 @@ export const rsuPerq = (v) => Number(v.perquisiteInr) || (Number(v.shares) || 0)
 
 // ============================================================ House property
 export function property() {
+  const c = regimeTotals(), eff = effectiveRegime(), note = c ? hpNote(c[eff].summary, eff) : "";
   return h("div", {}, head("House property", "Each house you own: how you use it, the loan, and purchase details for compliance checks."),
     callout("info", "A house you live in has nil annual value; up to two can be treated so. A let-out (or third) house is taxed on rent. ", citeChips("act:21(6), 21(7)")),
+    note ? callout("info", h("strong", {}, note), " ", citeChips(eff === "new" ? "act:202(2)(b)(ii), 202(3)" : "act:109(1)(b); act:110")) : null,
     sheetTools(["houseProperties"], { note: "Your lender's interest certificate (PDF), last year's filed ITR (adds the house), or an Excel sheet with one row per house." }),
     listEditor({
       path: "houseProperties", addLabel: "Add property", itemTitle: (p) => p.name || "Property",
@@ -951,7 +962,7 @@ export function worksheet() {
       h("button", { class: "btn btn-ghost", onclick: () => download(`itr-worksheet-${r.profile.taxYear}.json`, JSON.stringify({ regime, summary: s, lines: res.lines }, null, 2)) }, "Download JSON"))),
     callout("info", h("strong", {}, "Which form: "), rf.form === "ITR-1" ? "ITR-1 fits these figures. Use ITR-2 instead if you are a company director, held unlisted shares or have a bank account abroad." : `ITR-2, because ${rf.why.join("; ")}.`, " Freelance or business income needs ITR-3 or ITR-4, which this app does not cover. ", citeChips("act:263(2); rules:164")),
     card("Regime declaration", tbl([["Tax regime", regime === "new" ? "New regime – section 202(1) (default)" : "Old regime – option exercised under section 202(4)(b)", "act:202"]])),
-    card("Schedule – Salary", emps.length ? emps.map((e) => tbl([
+    card("Schedule – Salary", [emps.length ? emps.map((e) => tbl([
       [h("strong", {}, e.name || "Employer"), e.tan || ""],
       ["Salary as per s.16 (basic, DA, allowances, bonus)", (+e.basic || 0) + (+e.da || 0) + (+e.hra || 0) + (+e.lta || 0) + (+e.bonus || 0) + (+e.otherAllowances || 0) + (+e.leaveEncashment || 0) + (+e.employerNps || 0), "act:16"],
       ["Value of perquisites incl. RSU/ESPP", (+e.perquisites || 0) + (+e.rsuPerquisite || 0) + (+e.esppPerquisite || 0), "act:17"],
@@ -959,13 +970,13 @@ export function worksheet() {
       +e.exemptRetirement ? ["Gratuity, commuted pension and leave encashment exempt", +e.exemptRetirement, "act:19(1) Table Sl. 3"] : null,
       ["TDS", +e.tds || 0, "act:392"],
     ])) : h("p", {}, "No salary entered."),
-      tbl([["Income chargeable under Salaries (after exemptions and deductions)", s.salaryIncome, "act:19", "total"]])),
-    card("Schedule – House property", s.hpRows.length ? s.hpRows.map((p) => tbl([
+      tbl([["Income chargeable under Salaries (after exemptions and deductions)", s.salaryIncome, "act:19", "total"]])]),
+    card("Schedule – House property", [s.hpRows.length ? s.hpRows.map((p) => tbl([
       [h("strong", {}, p.name || "Property"), p.use === "self" ? "Self-occupied" : p.use === "let" ? "Let out" : "Deemed let out", "act:21"],
       p.use !== "self" ? ["Annual value after municipal tax", p.nav, "act:21(3)"] : null,
       p.use !== "self" ? ["30% deduction", p.sd, "act:22(1)(a)"] : null,
       ["Interest on borrowed capital", p.interest, "act:22(1)(b),(c)"],
-    ])) : h("p", {}, "None."), tbl([["Income from house property", s.hp, "act:20", "total"]])),
+    ])) : h("p", {}, "None."), tbl([["Income from house property", s.hp, "act:20", "total"], s.hp < 0 ? ["Loss set off against other income this year", s.hpCounted, regime === "new" ? "act:202(2)(b)(ii)" : "act:109(1)(b)"] : null])]),
     card("Schedule – Capital gains", h("div", {}, s.cgTx.length ? h("table", { class: "kv" },
       h("tr", { class: "th" }, h("td", {}, "Asset"), h("td", {}, "Type"), h("td", { class: "num" }, "Sale"), h("td", { class: "num" }, "Cost"), h("td", { class: "num" }, "Gain")),
       s.cgTx.map((t) => h("tr", {}, h("td", {}, t.description), h("td", {}, cgLabel(t.category)), h("td", { class: "num" }, inr(t.sale)), h("td", { class: "num" }, inr(t.costUsed)), h("td", { class: "num" }, inr(t.gain))))) : h("p", {}, "None."),

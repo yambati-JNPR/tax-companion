@@ -685,7 +685,7 @@ function computeP(input, regime, opts = {}) {
   return {
     regime, lines, warnings,
     summary: {
-      salaryIncome, hp: hpTotal, cg: cgTotal, os: osTotal, gti, deductions: dedTotal, totalIncome,
+      salaryIncome, hp: hpTotal, hpCounted: hpForGti /* what reaches total income: a loss is limited by act:109(1)(b) and 202(2)(b)(ii) */, cg: cgTotal, os: osTotal, gti, deductions: dedTotal, totalIncome,
       normalIncome, taxBefore, rebate, surcharge: sc.surcharge, cess, grossTax, ftc, relief157, netTax,
       credits, advance: advTotal, selfAssessment: satPaid, interest: i423 + i424 + i425, fee, payable,
       i423, i424, i425, ltcg198Exempt, sp196, sp197, ltcg198Taxable, dividends, assessed,

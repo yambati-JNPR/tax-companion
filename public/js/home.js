@@ -3,7 +3,7 @@ import { store } from "./store.js";
 import { h, inr, icon, chip, tip, fold, toast, citeChips } from "./ui.js";
 import { regimeInUse } from "./engine/compute.js";
 import { ACT, SUPPORTED_YEARS } from "./engine/rates.js";
-import { results, advanceRows, deductionUse, dedupeWarnings, priorYearChecks, complianceWarnings, loadExample, fmtDate } from "./views.js";
+import { results, advanceRows, deductionUse, dedupeWarnings, priorYearChecks, complianceWarnings, loadExample, fmtDate, hpNote } from "./views.js";
 import { incomeMix, animNum } from "./interactive.js";
 import { guideProgress } from "./guide.js";
 import { docProgress } from "./documents.js";
@@ -129,7 +129,7 @@ function whyTable(c) {
   const o = c.old.summary, n = c.new.summary;
   const row = (label, f, cls = "") => h("tr", { class: cls }, h("th", { scope: "row" }, label), h("td", {}, inr(f(n))), h("td", {}, inr(f(o))));
   return h("div", {}, h("table", { class: "compare" }, h("thead", {}, h("tr", {}, h("th", { scope: "col" }, "What is counted"), h("th", { scope: "col" }, "New"), h("th", { scope: "col" }, "Old"))), h("tbody", {},
-    row("Salary, after what is tax-free", (s) => s.salaryIncome), o.hp || n.hp ? row("House property", (s) => s.hp) : null, o.cg || n.cg ? row("Shares, funds and other gains", (s) => s.cg) : null, o.os || n.os ? row("Interest and other income", (s) => s.os) : null,
+    row("Salary, after what is tax-free", (s) => s.salaryIncome), o.hp || n.hp ? row(o.hp < 0 || n.hp < 0 ? "House loss that counts" : "House property", (s) => s.hpCounted) : null, o.cg || n.cg ? row("Shares, funds and other gains", (s) => s.cg) : null, o.os || n.os ? row("Interest and other income", (s) => s.os) : null,
     row("Deductions", (s) => -s.deductions), row("Income that is taxed", (s) => s.totalIncome, "total"), row("Tax with cess", (s) => s.netTax, "total"))),
   h("a", { class: "btn btn-ghost btn-sm", href: "#/computation" }, "See every line"));
 }
@@ -160,7 +160,7 @@ export function home() {
   const dl = deadlines(st, { instalments: inst, oldRegime: old }).slice(0, 3);
   const warnings = dedupeWarnings([...priorYearChecks(), ...c[pick].warnings, ...complianceWarnings()]);
   const nextYear = yearLabel(Number(store.year.slice(0, 4)) + 1);
-  const income = [["Salary", s.salaryIncome], ["House property", s.hp], ["Shares and funds", s.cg], ["Interest and other", s.os]].filter(([, v]) => v);
+  const income = [["Salary", s.salaryIncome], ["House property", s.hpCounted], ["Shares and funds", s.cg], ["Interest and other", s.os]].filter(([l, v]) => v || (l === "House property" && s.hp));
   return h("div", { class: "home" }, pageTop(st),
     h("section", { class: "card hero", "aria-label": "Your return" }, headline(st, s, pick), nextUp(st, s, rf.form)),
     h("section", { class: "card pad", "aria-label": "Compare regimes" },
@@ -171,7 +171,7 @@ export function home() {
     h("div", { class: "bento" },
       h("section", { class: "card pad" }, h("div", { class: "card-top" }, h("h2", {}, "Your income"), h("a", { href: "#/file/2" }, "See all")),
         h("div", { class: "fig" }, inr(s.gti), h("span", { class: "muted" }, " before deductions")), incomeMix(s),
-        h("ul", { class: "plain" }, income.map(([l, v]) => h("li", {}, h("span", {}, l), h("b", {}, inr(v)))))),
+        h("ul", { class: "plain" }, income.map(([l, v]) => h("li", {}, h("span", {}, l), h("b", {}, inr(v))))), s.hp < 0 ? h("p", { class: "quiet-note" }, hpNote(s, pick)) : null),
       h("section", { class: "card pad" }, h("div", { class: "card-top" }, h("h2", {}, "Deductions used"), h("a", { href: "#/file/3" }, "See all")),
         meter("Investments", tip("section 123", "Called 80C before. Up to ₹1.5 lakh a year for EPF, PPF, ELSS funds, life insurance, school fees and home-loan principal."), Math.min(use.basket, 1e12), cap, `${use.basket >= cap ? "Limit reached" : `${inr(cap - use.basket)} unused`}. Section 123, was 80C`),
         meter("Health cover", tip("section 126", "Called 80D before. Health insurance for you and your family, with a separate limit for your parents."), health, healthCap, `${health >= healthCap ? "Limit reached" : `${inr(healthCap - health)} unused`}. Section 126, was 80D`),

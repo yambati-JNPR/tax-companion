@@ -83,7 +83,8 @@ function mismatches(r, rows) {
           h("button", { class: "opt", onclick: keep }, h("span", {}, "Keep yours"), h("b", {}, inr(x.mine)))));
     }));
 }
-function income(r, st, s) {
+const hpNoteShort = (s, pick) => (pick === "new" ? `Loss of ${inr(-s.hp)}: none counts in the New regime` : -s.hpCounted < -s.hp ? `Loss of ${inr(-s.hp)}: ${inr(-s.hpCounted)} counts this year` : `Loss of ${inr(-s.hp)}: all of it counts`);
+function income(r, st, s, pick) {
   const rows = V.aisRows(r), n = r.salary.employers.length, houses = r.houseProperties.length, sales = r.capitalGains.transactions.length, paid = s.credits + s.advance + s.selfAssessment;
   const open = rows.filter((x) => x.open).length, plural = (k, one, many) => `${k} ${k === 1 ? one : many}`;
   return [intro("Your income", st.early ? "Estimates for now. Real documents replace them as they arrive." : open ? `${plural(open, "amount needs", "amounts need")} a quick look.` : "Upload your documents, or open a section and type."),
@@ -91,7 +92,7 @@ function income(r, st, s) {
     folds(
       fold({ id: "i-salary", title: "Salary", sub: n ? plural(n, "employer", "employers") : "Not added yet", value: inr(s.salaryIncome), body: () => embed(V.salary()) }),
       fold({ id: "i-other", title: "Interest, dividends and other income", sub: "Banks, funds, family pension, income from abroad", value: inr(s.os), body: () => embed(V.otherIncome()) }),
-      fold({ id: "i-house", title: "House and home loan", sub: houses ? plural(houses, "home", "homes") : "None", value: inr(s.hp), body: () => embed(V.property()) }),
+      fold({ id: "i-house", title: "House and home loan", sub: !houses ? "None" : s.hp < 0 ? hpNoteShort(s, pick) : plural(houses, "home", "homes"), value: inr(s.hpCounted), body: () => embed(V.property()) }),
       fold({ id: "i-cg", title: "Shares, funds and other sales", sub: sales ? plural(sales, "sale", "sales") : "Nothing sold", value: inr(s.cg), body: () => embed(V.capitalGains()) }),
       fold({ id: "i-paid", title: "Tax already paid", sub: "TDS, TCS, advance tax and challans", value: inr(paid), body: () => embed(V.taxesPaid()) }))];
 }
@@ -176,7 +177,7 @@ export function file(rest = []) {
     late: ["warn", `Late, closes ${shortDate(st.lastDay)}`] }[st.stage] || ["warn", `Due ${shortDate(st.due)}, ${daysLeft(daysBetween(st.now, st.due))}`];
   const note = st.stage === "during" ? `Tax year ${store.year} is still running, so these are full-year estimates. Fill in what you can now, and file after ${dayMonthYear(st.end)}.`
     : st.stage === "prep" && r.documents?.form130 !== "have" ? `Form 130 isn't here yet. Your employer must give it to you by ${dayMonth(st.form130)}. Until then, use your payslips.` : "";
-  const body = [() => details(form), () => income(r, st, s), () => deductions(r, c, pick), () => summary(r, st, c, pick, s, form.form, fp)][at]();
+  const body = [() => details(form), () => income(r, st, s, pick), () => deductions(r, c, pick), () => summary(r, st, c, pick, s, form.form, fp)][at]();
   return h("div", { class: "file" },
     h("header", { class: "file-top" }, h("h1", {}, `File ${form.form}`), h("span", {}, `Tax year ${store.year}`, chip(...dueChip))),
     h("nav", { "aria-label": "Filing steps" }, h("ol", { class: "stepper" }, STEPS.map((t, i) => h("li", { class: `${i === at ? "at" : ""} ${fp.done[i] ? "done" : ""}` },

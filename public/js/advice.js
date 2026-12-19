@@ -28,8 +28,8 @@ export function regimeReasons(r, c) {
   const hra = -lineAmt(c.old, /^HRA exempt/);
   const rows = [];
   if (hra) rows.push(["HRA exemption", hra, "old", "rules:279"]);
-  const hpGap = o.hp - w.hp;
-  if (hpGap < 0) rows.push(["Home-loan interest / house-property loss set off against salary", -hpGap, "old", "act:22(2); act:110"]);
+  const hpGap = o.hpCounted - w.hpCounted;
+  if (hpGap < 0) rows.push(["Home-loan interest / house-property loss set off against salary", -hpGap, "old", "act:22(2); act:109(1)(b)"]);
   if (o.deductions - w.deductions > 0) rows.push(["Deductions (ss.123–154) beyond what the new regime allows", o.deductions - w.deductions, "old", "act:123-154"]);
   rows.push(["Higher standard deduction", ACT.standardDeduction.new - ACT.standardDeduction.old, "new", ACT.standardDeduction.cite]);
   rows.push(["Lower slab rates and a 25% surcharge cap", null, "new", "act:202(1); finance:3(4)(b) Table Sl. 10"]);

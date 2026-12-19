@@ -49,8 +49,7 @@ export function incomeMix(s) {
   const tot = items.reduce((a, [, v]) => a + v, 0) || 1;
   return h("div", { class: "mix" },
     h("div", { class: "mix-track" }, items.map(([l, v, c]) => h("div", { class: `mix-seg ${c}`, style: `--w:${(100 * v / tot).toFixed(2)}%`, title: `${l}: ${inr(v)}` }))),
-    h("div", { class: "mix-legend" }, items.map(([l, v, c]) => h("span", {}, h("i", { class: `dot ${c}` }), `${l} ${Math.round(100 * v / tot)}%`)),
-      s.hp < 0 ? h("span", { class: "muted" }, `House property ${inr(s.hp)} (loss)`) : null));
+    h("div", { class: "mix-legend" }, items.map(([l, v, c]) => h("span", {}, h("i", { class: `dot ${c}` }), `${l} ${Math.round(100 * v / tot)}%`))));
 }
 
 // ------------------------------------------------------------------ what-if playground
