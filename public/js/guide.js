@@ -396,7 +396,7 @@ export function guide() {
     h("aside", { class: "guide-side" }, h("div", { class: "nav-title" }, "Guided setup"),
       ((p) => h("div", { class: "guide-progress" }, h("small", {}, `${p.done} of ${p.total} sections done · ${p.pct}%`), h("div", { class: "ready-bar" }, h("span", { style: `width:${p.pct}%` }))))(guideProgress(r)),
       steps,
-      h("a", { class: "nav-more", href: "#/" }, "Leave the guide for now")),
+      h("a", { class: "nav-more", href: "#/", onclick: () => setGuide({ left: true }) }, "Leave the guide for now")),
     h("div", { class: "guide-main" },
       h("div", { class: "page-head" }, h("p", { class: "muted" }, `Step ${i + 1} of ${secs.length}`), h("h1", {}, sec.title), h("p", { class: "sub" }, sec.sub)),
       body,

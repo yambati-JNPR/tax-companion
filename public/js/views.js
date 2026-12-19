@@ -6,14 +6,14 @@ import * as P from "./proposals.js";
 import { diffReturn, historyCsv } from "./audit.js";
 import { checkReturn, readReturnFile, isEncrypted, decryptReturn, encryptReturn } from "./returnfile.js";
 import { parseAmount } from "./engine/money.js";
-import { guideProgress } from "./guide.js";
+import { forFiling } from "./calendar.js";
+import { returnForm } from "./form.js";
 import { compareRegimes, regimeInUse, compute, computeCgTxn, inScope, exemptionLimits, dueDate, taxYearBounds, parseDate, ageCategory } from "./engine/compute.js";
 import { ACT, FINANCE_DEFAULTS, CII_DEFAULTS, SUPPORTED_YEARS, normaliseFinance } from "./engine/rates.js";
 import { TOPICS, CONCORDANCE } from "./explain.js";
 import { sampleReturn } from "./sample.js";
 import { importZerodhaTaxPnl } from "./importers/zerodha.js";
 import { docProgress, situationsCard, situationsOf, SITUATIONS } from "./documents.js";
-import { regimeBars, incomeMix } from "./interactive.js";
 import { parseForm16, parseItr, parsePayslip } from "./importers/form16.js";
 import { readXlsx } from "./importers/xlsx.js";
 import { parseAis, AIS_CATEGORIES } from "./importers/ais.js";
@@ -74,10 +74,16 @@ async function reviewAndSave(pr, file, kind) {
   if (!ticked.length) { toast("Nothing was ticked, so nothing was changed."); return false; }
   const before = Object.fromEntries(ticked.map((c) => [c.path || c.list, structuredClone(getPath(R(), c.path || c.list))]));
   lastImport = { at, file, before, lines: [`${ticked.length} item${ticked.length > 1 ? "s" : ""} saved`], warnings: notesOf(pr) };
-  const ok = store.update((x) => P.applyChanges(x, pr.changes), `Import: ${file}`);
+  const doc = docRead(kind, ticked);
+  const ok = store.update((x) => { P.applyChanges(x, pr.changes); if (doc) x.documents = { ...(x.documents || {}), [doc]: "have" }; }, `Import: ${file}`);
   toast(ok ? `Saved ${ticked.length} item${ticked.length > 1 ? "s" : ""} from ${file}.` : "Not saved: this return was removed in another tab.");
   return ok;
 }
+// The Documents entry an import ticks off. Last year's Form 16 fills "last year", not this year's salary, so it ticks nothing.
+const docRead = (kind, ticked) => {
+  const into = (re) => ticked.some((c) => re.test(c.path || c.list || ""));
+  return kind.startsWith("Form 16") ? into(/^salary/) && "form130" : kind.startsWith("AIS") ? "ais" : kind === "PDF" && into(/^otherSources/) && "interestCerts";
+};
 // Documents with their own reader. Checked first, so an upload on any page does the right thing with them.
 const READERS = {
   form16: { kind: "Form 16 / Form No. 130", test: (t) => /FORM\s*NO\.?\s*(16|130)\b/i.test(t) && /PART\s*B|Details of Salary|Gross Salary/i.test(t), read: (t) => P.fromForm16(parseForm16(t), R(), store.year) },
@@ -88,7 +94,7 @@ const READERS = {
 async function runReader(id, text, file) {
   const rd = READERS[id];
   const ok = await reviewAndSave(rd.read(text), file, rd.kind);
-  if (ok && id === "ais" && !location.hash.startsWith("#/ais") && !location.hash.startsWith("#/guide")) location.hash = "#/ais";
+  if (ok && id === "ais" && !/^#\/(ais|guide|file)/.test(location.hash)) location.hash = "#/ais";
 }
 const importWith = (id) => async (e) => {
   const f = e.target.files[0]; e.target.value = "";
@@ -97,7 +103,8 @@ const importWith = (id) => async (e) => {
 };
 export const importButtons = {
   payslip: () => h("label", { class: "btn btn-secondary btn-sm" }, "Import latest payslip (PDF)…", h("input", { type: "file", accept: "application/pdf,.pdf", hidden: true, onchange: importWith("payslip") })),
-  form16: () => h("label", { class: "btn btn-primary btn-sm" }, "Import Form 16 / Form No. 130 (PDF)…", h("input", { type: "file", accept: "application/pdf,.pdf", hidden: true, onchange: importWith("form16") })),
+  form16: (label = "Import Form 16 / Form No. 130 (PDF)…") => h("label", { class: "btn btn-ghost btn-sm" }, label, h("input", { type: "file", accept: "application/pdf,.pdf", hidden: true, onchange: importWith("form16") })),
+  ais: (label = "Upload AIS / Form 168 (PDF)…") => h("label", { class: "btn btn-ghost btn-sm" }, label, h("input", { type: "file", accept: "application/pdf,.pdf", hidden: true, onchange: importWith("ais") })),
   itr: () => h("label", { class: "btn btn-secondary btn-sm" }, "Import last year's filed ITR (PDF)…", h("input", { type: "file", accept: "application/pdf,.pdf", hidden: true, onchange: importWith("itr") })),
 };
 
@@ -223,18 +230,23 @@ const AIS_OURS = {
 };
 const PAGE_LABEL = { salary: "Salary", other: "Other & foreign income", cg: "Capital gains", property: "House property", taxes: "Taxes paid" };
 
-export function aisCheck({ embedded } = {}) {
-  const r = R(), a = r.ais || { values: {}, lines: {} };
-  const rows = AIS_CATEGORIES.map(([k, label]) => {
+export function aisRows(r = R()) {
+  const a = r.ais || { values: {}, lines: {} };
+  return AIS_CATEGORIES.map(([k, label]) => {
     const [ours, page, note] = AIS_OURS[k];
     const mine = Math.round(ours(r)), theirs = num(a.values?.[k]);
     const diff = theirs - mine, tol = Math.max(100, 0.01 * Math.max(mine, theirs));
     const status = !theirs && !mine ? ["none", "—"] : !theirs ? ["none", "Not in AIS. Fine if nobody reported it to the department."] : Math.abs(diff) <= tol ? ["ok", "Matches"]
       : diff > 0 ? ["warn", `AIS is ${inr(diff)} higher. Add what's missing on ${PAGE_LABEL[page]}, or, if AIS is wrong, give feedback in AIS on the portal before filing.`]
       : ["info", `You have ${inr(-diff)} more than AIS. Fine if a payer didn't report it; otherwise check for a typo.`];
-    return { k, label, mine, theirs, status, page, note, lines: a.lines?.[k] || [] };
+    // "Keep mine" holds only for the figure it was said about: if the AIS changes, it is asked again
+    const kept = !!theirs && a.kept?.[k] === theirs;
+    return { k, label, mine, theirs, status, page, note, kept, open: status[0] === "warn" && !kept, lines: a.lines?.[k] || [] };
   });
-  const issues = rows.filter((x) => x.status[0] === "warn").length;
+}
+export function aisCheck({ embedded } = {}) {
+  const r = R(), a = r.ais || { values: {}, lines: {} }, rows = aisRows(r);
+  const issues = rows.filter((x) => x.open).length;
   return h("div", {}, embedded ? null : head("AIS check", "The tax department's AIS lists what banks, employers, brokers and registrars reported about you. Differences are the most common reason for a tax notice."),
     card("1 · Upload your AIS or TIS", h("div", {},
       h("p", {}, "On the e-filing portal: ", h("strong", {}, "Services → Annual Information Statement (AIS) → AIS → Download PDF"), " (or the TIS, the summary). The PDF opens with your PAN in small letters followed by your date of birth (DDMMYYYY). If both are on About the person, the app tries that for you."),
@@ -249,7 +261,7 @@ export function aisCheck({ embedded } = {}) {
           x.lines.length ? h("details", {}, h("summary", { class: "help" }, `${x.lines.length} line${x.lines.length > 1 ? "s" : ""} read from the PDF`), h("ul", { class: "help" }, x.lines.slice(0, 12).map((l) => h("li", {}, l)))) : null),
         h("td", {}, field({ path: `ais.values.${x.k}`, label: "", type: "money" })),
         h("td", { class: "num" }, inr(x.mine)),
-        h("td", {}, h("span", { class: `ais-status ${x.status[0]}` }, x.status[1])))))),
+        h("td", {}, h("span", { class: `ais-status ${x.kept ? "none" : x.status[0]}` }, x.kept ? `You kept your own figure. ${x.status[1]}` : x.status[1])))))),
     card("3 · If AIS is wrong", h("ul", {},
       h("li", {}, "Open AIS on the portal, pick the entry, and choose ", h("strong", {}, "Optional → Feedback"), " (for example 'information is duplicate' or 'income is not fully taxable')."),
       h("li", {}, "Give feedback before filing, and keep a copy of what you said."),
@@ -341,7 +353,8 @@ const ofRate = (amount, bp) => (amount * bp) / 10000; // rates.js holds basis po
 const basicDaTotal = (r) => (r.salary?.employers || []).reduce((a, e) => a + num(e.basic) + num(e.da), 0);
 const isSenior = (r) => ageCategory(r.profile, r.profile?.taxYear) !== "normal";
 const head = (title, sub, ...extra) => h("div", { class: "page-head" }, h("h1", {}, title), sub ? h("p", { class: "sub" }, sub) : null, extra);
-export const results = () => compareRegimes(R());
+export const panError = (v) => (PAN_RE.test(String(v).toUpperCase().trim()) ? "" : "A PAN is 5 letters, 4 digits, 1 letter (e.g. ABCDE1234F)");
+export const results = () => compareRegimes(forFiling(R()));
 const chosen = (c) => regimeInUse(R(), c);
 const whose = () => (store.person.name === "Me" ? "your" : `${store.person.name}'s`);
 export const yearChoices = () => [...new Set([...SUPPORTED_YEARS, ...Object.keys(store.person.returns)])].sort();
@@ -350,90 +363,6 @@ export async function loadExample() {
   if (hasEntries(R()) && !(await askDialog({ title: `Replace ${whose()} ${store.year} return with the example?`, ok: "Replace with the example", danger: true,
     body: h("p", {}, "Everything entered for this year is replaced by made-up figures. To keep it, cancel and add a new person for the example instead.") }))) return;
   store.replace(sampleReturn(store.year), "Example loaded"); toast("Example loaded");
-}
-
-// ============================================================ Dashboard
-const STEP_DONE = (b) => b ? h("span", { class: "status done" }, "Done") : h("span", { class: "status todo" }, "To do");
-export function dashboard() {
-  const r = R();
-  const ty = r.profile.taxYear;
-  const due = dueDate(ty);
-  const person = store.person.name;
-  const hasData = (r.salary.employers.length || r.houseProperties.length || r.capitalGains.transactions.length || Object.values(r.otherSources).some(Boolean));
-  const dp = docProgress(r);
-  const sit = Object.keys(r.situations || {}).length > 0;
-  const incomeCount = r.salary.employers.length + r.houseProperties.length + r.capitalGains.transactions.length + (r.foreignIncome || []).length + (Object.values(r.otherSources).some(Boolean) ? 1 : 0);
-  const dedDone = Object.values(r.deductions.s123 || {}).some(Boolean) || Object.values(r.deductions.s126 || {}).some(Boolean) || r.salary.employers.some((e) => e.tds) || r.taxesPaid.advance.length;
-  const chk = Object.values(r.checklist || {}).filter(Boolean).length;
-  const c = hasData ? results() : null;
-  const steps = [
-    ["About the person", "Residency, date of birth and a few yes/no questions decide everything else.", "#/profile", STEP_DONE(r.profile.dob && sit)],
-    ["Collect documents", "A checklist built from the answers in step 1 – what each document is and where to get it.", "#/documents", h("span", { class: `status ${dp.have === dp.total ? "done" : "part"}` }, `${dp.have} of ${dp.total}`)],
-    ["Enter income", "Salary and stock awards, house property, capital gains (import broker files), interest, dividends, foreign income.", "#/salary", incomeCount ? h("span", { class: "status done" }, [r.salary.employers.length && `${r.salary.employers.length} employer`, r.houseProperties.length && `${r.houseProperties.length} property`, r.capitalGains.transactions.length && `${r.capitalGains.transactions.length} sales`].filter(Boolean).join(" · ") || "Entered") : STEP_DONE(false),
-      [["salary", "Salary"], ["property", "Property"], ["cg", "Capital gains"], ["other", "Other & foreign"]]],
-    ["Deductions and taxes paid", "Old-regime deductions, TDS from Form No. 130, advance tax challans.", "#/deductions", STEP_DONE(dedDone), [["deductions", "Deductions"], ["taxes", "Taxes paid"]]],
-    ["What to do", "Which regime to choose and why, and each way to pay less tax, with the exact saving.", "#/advice", c ? h("span", { class: "status done" }, c.oldAvailable ? `${c.better === "new" ? "New" : "Old"} regime lower by ${inr(c.saving)}` : "New regime applies (late return)") : STEP_DONE(false)],
-    ["File the return", "Return worksheet grouped by schedule, then the filing checklist.", "#/worksheet", h("span", { class: `status ${chk ? "part" : "todo"}` }, chk ? `${chk} checks ticked` : "To do"), [["worksheet", "Worksheet"], ["checklist", "Checklist"], ["advance", "Advance tax"]]],
-  ];
-  const path = h("ol", { class: "path" }, steps.map(([title, desc, href, status, subs], i) =>
-    h("li", { class: "path-step" },
-      h("div", { class: "path-num" }, String(i + 1)),
-      h("div", { class: "path-body" },
-        h("div", { class: "path-head" }, h("a", { href, class: "path-title" }, title), status),
-        h("p", { class: "muted" }, desc),
-        subs ? h("div", { class: "path-subs" }, subs.map(([k, l]) => h("a", { href: `#/${k}`, class: "btn btn-ghost btn-sm" }, l))) : null))));
-  const gp = guideProgress(r);
-  const started = gp.items.some((x) => x.state !== "todo");
-  const pathCard = (href, ic, title, text, go, primary, onclick) => h(href ? "a" : "button", { class: `path-card${primary ? " primary" : ""}`, href, onclick, type: href ? null : "button", style: href ? null : "text-align:left;font:inherit;cursor:pointer" },
-    h("span", { class: "ic" }, icon(ic, 22)), h("strong", {}, title), h("span", { class: "muted" }, text), h("span", { class: "go" }, `${go} →`));
-  const hero = h("section", { class: "hero" },
-    h("div", {},
-      h("span", { class: "eyebrow" }, `Tax year ${ty}`, h("span", { class: "muted" }, "·"), `Return due ${fmtDate(due)}`),
-      h("h1", {}, ...(hasData ? [`${person === "Me" ? "Your" : `${person}'s`} return is `, h("span", { class: "hl" }, `${gp.pct}% ready`)]
-        : ["Your tax return, ", h("span", { class: "hl" }, "one section at a time")])),
-      h("p", { class: "lede" }, hasData ? "Pick up where you left off. Every figure can still be checked and changed, and both regimes are worked out as you go."
-        : "Upload Form 16, payslips, statements or even photos. The app reads them, shows where every figure came from, asks only for what's missing, and works out both regimes."),
-      h("div", { class: "trust" }, icon("lock", 18), h("span", {}, h("strong", {}, "Runs only on this computer. "), "Nothing is uploaded, shared or sent anywhere.")),
-      h("div", { class: "paths" },
-        pathCard("#/guide", "spark", r.guide?.finished ? "Guided setup (done)" : started ? "Continue guided setup" : "Guided setup",
-          "Upload documents section by section, check what was read, fill the gaps.", r.guide?.finished ? "Review" : started ? "Continue" : "Start", !r.guide?.finished),
-        pathCard(r.onboarded ? "#/salary" : "#/profile", "edit", "Fill in sections yourself", "Go straight to salary, property, capital gains and the rest.", "Open sections", !!r.guide?.finished),
-      ),
-      !hasData ? h("p", { class: "try-example" }, icon("eye", 16), "Want to look around first? ",
-        h("button", { class: "linklike", onclick: loadExample }, "Load a made-up example"), " (salaried, US RSUs, Indian funds, a new flat).") : null),
-    h("div", { class: "ready" },
-      h("div", { class: "ready-head" }, h("strong", {}, "Your return"), h("span", { class: "ready-pct" }, `${gp.pct}%`)),
-      h("div", { class: "ready-bar" }, h("span", { style: `width:${gp.pct}%` })),
-      h("ul", {}, gp.items.map((x) => h("li", { class: x.state },
-        h("span", { class: "tick" }, x.state === "done" ? "✓" : x.state === "skip" ? "–" : x.state === "part" ? "•" : ""),
-        h("span", {}, x.title),
-        h("span", { class: "st" }, x.state === "done" ? "Done" : x.state === "skip" ? "Not needed" : x.miss ? `${x.miss} to fill` : x.state === "part" ? "Started" : "To do"))))));
-  if (!c) return h("div", {}, hero,
-    card("Your path to a filed return", path));
-  const pick = chosen(c);
-  const best = c[pick].summary;
-  const daysLeft = Math.ceil((parseDate(due) - new Date()) / 86400000);
-  const allWarnings = dedupeWarnings([...priorYearChecks(), ...c.old.warnings, ...c.new.warnings, ...complianceWarnings()]);
-  const stat = (lbl, val, note, cls = "") => h("div", { class: `stat ${cls}` }, h("div", { class: "lbl" }, lbl), h("div", { class: "val" }, val), h("div", { class: "note" }, note));
-  return h("div", {}, hero,
-    h("div", { class: "stats" },
-      stat("Your tax", inr(best.netTax), `${pick === "old" ? "Old" : "New"} regime${!c.oldAvailable ? " (late return)" : pick === c.better ? `, ${inr(c.saving)} less than the other` : ""}`, "accent"),
-      stat(best.payable >= 0 ? "Still to pay" : "Refund expected", h("span", { class: best.payable >= 0 ? "neg" : "pos" }, inr(Math.abs(best.payable))),
-        best.interest || best.fee ? `Includes interest ${inr(best.interest)}${best.fee ? ` and fee ${inr(best.fee)}` : ""}` : `After TDS ${inr(best.credits)} and advance tax ${inr(best.advance)}`),
-      stat("Taxable income", inr(best.totalIncome), `Effective rate ${(100 * best.effectiveRate).toFixed(1)}%`),
-      stat("Due date", daysLeft > 0 ? `${daysLeft} days` : "Passed", fmtDate(due))),
-    h("div", { class: "cards-2" }, regimeCard(c, "new"), regimeCard(c, "old")),
-    card("Old and new regime at a glance", h("div", {}, regimeBars(c, { key: "dash" }), h("h4", {}, "Where the income comes from"), incomeMix(best)),
-      { actions: h("a", { class: "btn btn-ghost btn-sm", href: "#/advice" }, "Try what-if sliders →") }),
-    h("div", { class: "cards-2" },
-      card("Your path to a filed return", path),
-      h("div", {},
-        card("Income at a glance", summaryTable(best), { sub: `${pick === c.better ? "Lower-tax" : "Chosen"} regime: ${pick}` }),
-        card("Dates that matter", h("ul", { class: "dates" },
-          h("li", {}, h("strong", {}, fmtDate(due)), ` – return due (${daysLeft > 0 ? `${daysLeft} days left` : "passed"})`, citeChips(ACT.filing.dueDate.cite)),
-          best.ageCategory === "normal" ? nextAdvanceInstalment(ty) : null,
-          h("li", {}, h("strong", {}, fmtDate(`${Number(ty.slice(0, 4)) + 1}-12-31`)), " – last date for a belated return", citeChips(ACT.filing.belatedMonths.cite)))))),
-    allWarnings.length ? card(`Things to check (${allWarnings.length})`, h("ul", { class: "warnings" }, allWarnings.map((w) => h("li", {}, w.msg, " ", citeChips(w.cite))))) : null);
 }
 
 // ============================================================ People
@@ -467,51 +396,11 @@ export function people() {
     callout("info", "To hand a return to someone else, open their return and use Settings → Export. They can import the file in their own copy of the tool."));
 }
 
-function regimeCard(c, regime) {
-  const s = c[regime].summary;
-  const isBest = c.better === regime;
-  return h("section", { class: `card regime ${isBest ? "best" : ""}` },
-    h("header", {}, h("h3", {}, regime === "new" ? "New regime" : "Old regime"), isBest ? h("span", { class: "badge" }, c.oldAvailable ? `Lower by ${inr(c.saving)}` : "Applies") : !c.oldAvailable ? h("span", { class: "muted" }, "Not available: late return") : null),
-    h("div", { class: "card-body" },
-      h("div", { class: "big" }, inr(s.netTax)),
-      h("p", { class: "muted" }, `Tax on total income ${inr(s.totalIncome)} · effective ${(s.effectiveRate * 100).toFixed(1)}%`),
-      h("a", { href: "#/computation", class: "btn btn-ghost btn-sm" }, "See every line")));
-}
-
-function summaryTable(s) {
-  const rows = [
-    ["Salaries", s.salaryIncome], ["House property", s.hp], ["Capital gains", s.cg], ["Other sources", s.os],
-    ["Gross total income", s.gti, true], ["Deductions (Chapter VIII)", -s.deductions], ["Total income", s.totalIncome, true],
-    ["Tax incl. surcharge & cess", s.grossTax], ["Foreign tax credit & reliefs", -(s.ftc + s.relief157)], ["Net tax", s.netTax, true],
-  ];
-  return h("table", { class: "kv" }, rows.map(([k, v, b]) => h("tr", { class: b ? "total" : "" }, h("td", {}, k), h("td", { class: "num" }, inr(v)))));
-}
-
-function nextAdvanceInstalment(ty) {
-  const now = new Date().toISOString().slice(0, 10);
-  const { startYear } = taxYearBounds(ty);
-  const dates = [`${startYear}-06-15`, `${startYear}-09-15`, `${startYear}-12-15`, `${startYear + 1}-03-15`];
-  const next = dates.find((d) => d >= now);
-  return next ? h("li", {}, h("strong", {}, fmtDate(next)), " – next advance-tax instalment ", h("a", { href: "#/advance" }, "(planner)"), citeChips("act:408")) : null;
-}
-
-function nextSteps(c) {
-  const r = R();
-  const steps = [];
-  if (!r.profile.dob) steps.push(["Add your date of birth (decides senior-citizen limits).", "#/profile"]);
-  if (!r.salary.employers.length) steps.push(["Add salary from Form No. 130 (old Form 16).", "#/salary"]);
-  if (r.rsuVests.length && !r.foreignAssets.length) steps.push(["You hold RSUs: list your foreign assets for the return's foreign-asset schedule.", "#/other"]);
-  if ((r.foreignIncome || []).some((f) => f.foreignTaxInr > 0)) steps.push(["Claiming foreign tax credit: file Form No. 44 before your return.", "#/checklist"]);
-  steps.push(["Reconcile every number with your AIS (Annual Information Statement).", "#/checklist"]);
-  steps.push(["Review the return worksheet and copy it into the e-filing portal.", "#/worksheet"]);
-  return h("ol", { class: "steps" }, steps.map(([t, href]) => h("li", {}, h("a", { href }, t))));
-}
-
-function dedupeWarnings(ws) {
+export function dedupeWarnings(ws) {
   const seen = new Set();
   return ws.filter((w) => (seen.has(w.msg) ? false : seen.add(w.msg)));
 }
-const fmtDate = (s) => parseDate(s)?.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) || s;
+export const fmtDate = (s) => parseDate(s)?.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) || s;
 
 // compliance checks not tied to one regime
 export function complianceWarnings() {
@@ -548,7 +437,7 @@ export function profile() {
     ), { cite: "act:3" }),
     card("Personal", grid(
       field({ path: "profile.name", label: "Name", type: "text", required: true }),
-      field({ path: "profile.pan", label: "PAN", type: "text", placeholder: "ABCDE1234F", help: "Stays on this computer. Also opens your AIS PDF.", required: (v) => (PAN_RE.test(String(v).toUpperCase().trim()) ? "" : "A PAN is 5 letters, 4 digits, 1 letter (e.g. ABCDE1234F)") }),
+      field({ path: "profile.pan", label: "PAN", type: "text", placeholder: "ABCDE1234F", help: "Stays on this computer. Also opens your AIS PDF.", required: panError }),
       field({ path: "profile.dob", label: "Date of birth", type: "date", help: "60+ at any time in the year = senior citizen (higher limits).", cite: "act:2(100)", required: true }),
       field({ path: "profile.residency", label: "Residential status", type: "select", options: [["ROR", "Resident and ordinarily resident"], ["RNOR", "Resident but not ordinarily resident"], ["NR", "Non-resident"]], cite: "act:6" }),
       field({ path: "profile.employerType", label: "Employer type", type: "select", options: [["private", "Private / other"], ["govt", "Central or State Government"]], help: "Government employers' NPS contribution is deductible up to 14%.", cite: "act:124(1)" }),
@@ -643,7 +532,7 @@ function retirementMeter(r) {
   return capMeter({ label: "Employer PF + NPS + superannuation (all employers)", used: total, cap: c.amount, cite: c.cite, note: "anything above this is taxed as salary" });
 }
 
-function rentCard(r) {
+export function rentCard(r = R()) {
   const rent = r.salary?.rent || {}, months = num(rent.months || 12);
   const hra = (r.salary?.employers || []).reduce((a, e) => a + num(e.hra), 0);
   const basicDa = basicDaTotal(r), paid = num(rent.monthlyRent) * months;
@@ -914,35 +803,32 @@ export function otherIncome() {
 
 // ============================================================ Deductions
 
-export function deductions() {
-  const r = R(), d = r.deductions || {}, s = d.s123 || {}, hi = d.s126 || {}, L = ACT.deductions, L126 = L.s126;
+// What counts towards the two best-known limits.
+export function deductionUse(r = R()) {
+  const d = r.deductions || {}, s = d.s123 || {}, hi = d.s126 || {}, L = ACT.deductions, L126 = L.s126;
   // s.123 basket, worked out the way the engine does (compute.js): own NPS above ₹50,000 joins it, within 10% of basic+DA
   const basicDa = basicDaTotal(r);
   const npsSelf = num(s.npsSelf), nps1243 = Math.min(npsSelf, L.s124_3.cap);
   const npsIn123 = Math.min(npsSelf - nps1243, ofRate(basicDa, L.s123NpsSalaryPct.rate));
   const basket = ["epf", "ppf", "elss", "lic", "principal", "stampDuty", "tuition", "sukanya", "nsc", "taxSaverFd", "other"].reduce((a, k) => a + num(s[k]), 0) + npsIn123;
-  const in123 = { tag: "Part of ₹1.5 L limit", shared: true };
   // s.126: two groups (self/family, parents), each with its own cap; preventive check-ups max ₹5,000 across both
   const yrs = (k) => Math.max(1, Math.round(num(hi[k]) || 1));
   const selfCap = num(hi.selfPremium) ? (hi.selfSenior ? L126.selfFamilySenior : L126.selfFamily) : L126.groupCap;
   const parCap = num(hi.parentsPremium) ? (hi.parentsSenior ? L126.parentsSenior : L126.parents) : L126.groupCap;
   const selfUsed = num(hi.selfPremium) / yrs("selfPremiumYears") + Math.min(num(hi.selfPreventive), L126.preventive) + (num(hi.selfPremium) ? 0 : num(hi.selfMedical));
   const parUsed = num(hi.parentsPremium) / yrs("parentsPremiumYears") + Math.min(num(hi.parentsPreventive), L126.preventive) + (num(hi.parentsPremium) || !hi.parentsSenior ? 0 : num(hi.parentsMedical));
+  return { s, hi, L, L126, npsSelf, nps1243, npsIn123, basicDa, basket, selfCap, parCap, selfUsed, parUsed };
+}
+// One card per kind of deduction, so the filing screens can show them one at a time.
+export function deductionCards(r = R()) {
+  const d = r.deductions || {}, { hi, L, L126, npsSelf, nps1243, npsIn123, basicDa, basket, selfCap, parCap, selfUsed, parUsed } = deductionUse(r);
+  const in123 = { tag: "Part of ₹1.5 L limit", shared: true };
   const prev = { cap: L126.preventive, tag: `Max ${inr(L126.preventive)} (self + parents together)` };
   const s128Cap = d.s128Senior ? L.s128.senior : L.s128.normal;
   const s13x = d.s130Scheme === "130" ? L.s130 : L.s131;
-  const c = regimeTotals(), eff = effectiveRegime();
   const O = { oldOnly: true, saves: true };
-  return h("div", {}, head("Deductions", "Investments, insurance, loans and donations that lower your tax. Nearly all of them count only in the old regime."),
-    c ? callout(eff === "old" ? "ok" : "info", h("div", { class: "regime-banner" },
-      h("strong", {}, `Your return uses the ${eff} regime`),
-      h("span", {}, `New regime tax ${inr(c.new.summary.netTax)} · Old regime tax ${inr(c.old.summary.netTax)}`),
-      h("span", { class: "muted" }, eff === "new"
-        ? "Fields marked Old regime only are faded: they don't change your tax now. Each one still says what it would save in the old regime."
-        : "Each field shows the tax it saves you.")), citeChips("act:202(2)(a)(xii)")) : null,
-    callout("info", "Enter what you actually paid, even above a limit. Each field shows the most the law allows (", h("span", { class: "limit-tag" }, "Max ₹…"), "), and only that much counts. Employer NPS is on the Salary page; it counts in both regimes."),
-    sheetTools(["deductions"], { note: "Form 12BB, investment proofs, premium receipts (PDF) or an Excel sheet." }),
-    card("Investments and payments (80C) – up to ₹1.5 lakh", [
+  return {
+    invest: () => card("Investments and payments (80C) – up to ₹1.5 lakh", [
       capMeter({ label: "80C total", used: basket, cap: L.s123.cap, cite: L.s123.cite, note: npsIn123 ? `includes ${inr(npsIn123)} of your own NPS` : null }),
       grid(
         field({ path: "deductions.s123.epf", label: "EPF / VPF (your share)", cite: "act:Schedule XV", ...O, limit: in123 }),
@@ -962,7 +848,7 @@ export function deductions() {
             ? `${inr(nps1243)} under s.124(3) (max ${inr(L.s124_3.cap)}), ${inr(npsIn123)} added to the s.123 basket (max 10% of basic + DA = ${inr(ofRate(basicDa, L.s123NpsSalaryPct.rate))})${npsSelf - nps1243 - npsIn123 > 0 ? `, ${inr(npsSelf - nps1243 - npsIn123)} not deductible` : ""}.`
             : `The first ${inr(L.s124_3.cap)} is deducted on top of the ₹1.5 lakh basket (s.124(3)). Anything more joins the basket, up to 10% of basic + DA.` })),
     ], { cite: "act:123" }),
-    card("Health insurance (80D)", [
+    health: () => card("Health insurance (80D)", [
       h("div", { class: "cards-2", style: "gap:.8rem" },
         capMeter({ label: "Self, spouse, children", used: selfUsed, cap: selfCap, note: num(hi.selfPremium) ? (hi.selfSenior ? "senior citizen limit" : "₹50,000 if you or your spouse is 60+") : "medical expenditure only (no insurance): ₹50,000" }),
         capMeter({ label: "Parents", used: parUsed, cap: parCap, note: num(hi.parentsPremium) ? (hi.parentsSenior ? "senior parent limit" : "₹50,000 if a parent is 60+") : "medical expenditure (no insurance) only for senior parents: ₹50,000" })),
@@ -978,19 +864,34 @@ export function deductions() {
         field({ path: "deductions.s126.parentsPreventive", label: "Health check-up – parents", ...O, limit: prev, help: "Counts inside the parents' limit." }),
         field({ path: "deductions.s126.parentsMedical", label: "Medical bills – parents 60+ (no insurance)", ...O, limit: { cap: L126.medicalExp, shared: true } })),
     ], { cite: "act:126", sub: "Most a family can claim: ₹25,000 + ₹25,000 (everyone under 60) up to ₹50,000 + ₹50,000 (all seniors)." }),
-    card("Other deductions", grid(
+    other: () => card("Other deductions", grid(
       field({ path: "deductions.s129", label: "Education-loan interest (80E)", cite: "act:129", ...O, limit: { tag: "No upper limit" }, help: "All the interest counts, for at most 8 years: the year you start repaying and the next 7." }),
       field({ path: "deductions.s130Scheme", label: "First-home loan scheme (80EE / 80EEA)", type: "select", options: [["131", "s.131 – loan sanctioned 1-4-2019 to 31-3-2022 (max ₹1.5 lakh)"], ["130", "s.130 – loan sanctioned in 2016-17 (max ₹50,000)"]], cite: "act:130; act:131" }),
       field({ path: "deductions.s130", label: "Interest on that loan", cite: s13x.cite, ...O, limit: s13x.cap, help: "Only interest not already claimed against the house under s.22. Leave blank if neither scheme applies." }),
       field({ path: "deductions.s127", label: "Dependant with a disability (80DD)", type: "select", options: [["", "None"], ["normal", `Disability – fixed ${inr(L.s127.normal)}`], ["severe", `Severe disability – fixed ${inr(L.s127.severe)}`]], cite: "act:127", help: "A fixed amount, whatever you actually spent." }),
       field({ path: "deductions.s128", label: "Treatment of a serious illness (80DDB)", cite: "act:128", ...O, limit: s128Cap }),
       field({ path: "deductions.s128Senior", label: "The patient is 60+ (limit ₹1 lakh)", type: "bool" }))),
-    card("Donations (80G)", grid(
+    donations: () => card("Donations (80G)", grid(
       field({ path: "deductions.s133.full", label: "PM CARES, National Defence Fund and similar (100%)", ...O, limit: { tag: "No upper limit" } }),
       field({ path: "deductions.s133.half", label: "PM Drought Relief Fund (50%)", ...O, limit: { tag: "Half counts" } }),
       field({ path: "deductions.s133.fullLimited", label: "Family-planning donations (100%, within 10% limit)", ...O, limit: { tag: "Within 10% of income" } }),
       field({ path: "deductions.s133.halfLimited", label: "Most registered charities (50%, within 10% limit)", ...O, limit: { tag: "Half, within 10% of income" } })),
-      { cite: "act:133", sub: "Cash donations above ₹2,000 are not deductible; charity claims are matched with what the charity reports. The '10% limit' is 10% of your gross total income after other deductions; the 100% donations are counted against it first (the Act gives no order)." }));
+      { cite: "act:133", sub: "Cash donations above ₹2,000 are not deductible; charity claims are matched with what the charity reports. The '10% limit' is 10% of your gross total income after other deductions; the 100% donations are counted against it first (the Act gives no order)." }),
+  };
+}
+export function deductions() {
+  const c = regimeTotals(), eff = effectiveRegime();
+  const k = deductionCards();
+  return h("div", {}, head("Deductions", "Investments, insurance, loans and donations that lower your tax. Nearly all of them count only in the old regime."),
+    c ? callout(eff === "old" ? "ok" : "info", h("div", { class: "regime-banner" },
+      h("strong", {}, `Your return uses the ${eff} regime`),
+      h("span", {}, `New regime tax ${inr(c.new.summary.netTax)} · Old regime tax ${inr(c.old.summary.netTax)}`),
+      h("span", { class: "muted" }, eff === "new"
+        ? "Fields marked Old regime only are faded: they don't change your tax now. Each one still says what it would save in the old regime."
+        : "Each field shows the tax it saves you.")), citeChips("act:202(2)(a)(xii)")) : null,
+    callout("info", "Enter what you actually paid, even above a limit. Each field shows the most the law allows (", h("span", { class: "limit-tag" }, "Max ₹…"), "), and only that much counts. Employer NPS is on the Salary page; it counts in both regimes."),
+    sheetTools(["deductions"], { note: "Form 12BB, investment proofs, premium receipts (PDF) or an Excel sheet." }),
+    k.invest(), k.health(), k.other(), k.donations());
 }
 
 // ============================================================ Taxes paid
@@ -1039,7 +940,7 @@ export function computation() {
 export function worksheet() {
   const c = results();
   const regime = chosen(c);
-  const res = c[regime], s = res.summary, r = R(), scope = inScope(r);
+  const res = c[regime], s = res.summary, r = R(), scope = inScope(r), rf = returnForm(r, s);
   const tbl = (rows) => h("table", { class: "kv" }, rows.filter(Boolean).map(([k, v, cite, cls]) => h("tr", { class: cls || "" }, h("td", {}, k, cite ? h("span", { class: "chips" }, citeChips(cite)) : null), h("td", { class: "num" }, typeof v === "number" ? inr(v) : v))));
   const emps = r.salary.employers;
   const b = s.buckets;
@@ -1047,7 +948,7 @@ export function worksheet() {
   return h("div", { class: "worksheet" }, head("Return worksheet", `Figures to enter on the e-filing portal, organised the way the return form groups them. Regime: ${regime}.`,
     h("div", { class: "row" }, h("button", { class: "btn btn-secondary", onclick: () => window.print() }, "Print / save as PDF"),
       h("button", { class: "btn btn-ghost", onclick: () => download(`itr-worksheet-${r.profile.taxYear}.json`, JSON.stringify({ regime, summary: s, lines: res.lines }, null, 2)) }, "Download JSON"))),
-    callout("info", h("strong", {}, "Which form: "), "salary + capital gains + foreign assets, without business income, points to ITR-2. The return forms are prescribed under s.263(2) and rule 164 but are not printed in your books – confirm the form and schedule names on the portal.", citeChips("act:263(2); rules:164")),
+    callout("info", h("strong", {}, "Which form: "), rf.form === "ITR-1" ? "ITR-1 fits these figures. Use ITR-2 instead if you are a company director, held unlisted shares or have a bank account abroad." : `ITR-2, because ${rf.why.join("; ")}.`, " Freelance or business income needs ITR-3 or ITR-4, which this app does not cover. ", citeChips("act:263(2); rules:164")),
     card("Regime declaration", tbl([["Tax regime", regime === "new" ? "New regime – section 202(1) (default)" : "Old regime – option exercised under section 202(4)(b)", "act:202"]])),
     card("Schedule – Salary", emps.length ? emps.map((e) => tbl([
       [h("strong", {}, e.name || "Employer"), e.tan || ""],
@@ -1120,20 +1021,24 @@ export function worksheet() {
 const cgLabel = (c) => ({ stcg196: "ST – 20% (s.196)", stcgSlab: "ST – slab", ltcg197: "LT – 12.5% (s.197)", ltcg198: "LT – equity (s.198)", vda: "VDA – 30%" }[c] || c);
 
 // ============================================================ Advance tax planner
+const INSTALMENT = ["1st instalment", "2nd instalment", "3rd instalment", "last instalment"];
+export function advanceRows(s, ty = R().profile.taxYear) {
+  const { startYear } = taxYearBounds(ty);
+  const liability = Math.max(0, s.netTax - s.credits);
+  const paid = R().taxesPaid.advance || [];
+  return ACT.interest.deferment.instalments.map((i, k) => {
+    const date = i.date === "03-15" ? `${startYear + 1}-03-15` : `${startYear}-${i.date}`;
+    const cum = Math.ceil(ofRate(liability, i.pct));
+    const paidBy = paid.filter((p) => p.date && p.date <= date).reduce((a, p) => a + (+p.amount || 0), 0);
+    return { date, pct: i.pct, cum, paidBy, due: Math.max(0, cum - paidBy), name: INSTALMENT[k] };
+  });
+}
 export function advance() {
   const c = results();
   const regime = chosen(c);
   const s = c[regime].summary;
-  const ty = R().profile.taxYear;
-  const { startYear } = taxYearBounds(ty);
   const liability = Math.max(0, s.netTax - s.credits);
-  const paid = R().taxesPaid.advance || [];
-  const rows = ACT.interest.deferment.instalments.map((i) => {
-    const date = i.date === "03-15" ? `${startYear + 1}-03-15` : `${startYear}-${i.date}`;
-    const cum = Math.ceil(ofRate(liability, i.pct));
-    const paidBy = paid.filter((p) => p.date && p.date <= date).reduce((a, p) => a + (+p.amount || 0), 0);
-    return { date, pct: i.pct, cum, paidBy, due: Math.max(0, cum - paidBy) };
-  });
+  const rows = advanceRows(s);
   return h("div", {}, head("Advance tax planner", "What to pay and when, from your current estimate of the year's income."),
     s.ageCategory !== "normal"
       ? callout("ok", "No advance tax: a resident aged 60 or more with no business income doesn't have to pay it. Pay any balance before filing.", citeChips("act:403(3)"))

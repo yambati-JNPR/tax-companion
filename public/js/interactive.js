@@ -4,6 +4,7 @@ import { store } from "./store.js";
 import { h, inr, toast } from "./ui.js";
 import { compareRegimes } from "./engine/compute.js";
 import { ACT } from "./engine/rates.js";
+import { forFiling } from "./calendar.js";
 
 const n = (v) => Number(v) || 0;
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -72,13 +73,13 @@ export function whatIf() {
   const r = store.ret;
   const lv = LEVERS(r);
   const vals = Object.fromEntries(lv.map((l) => [l.k, l.init ?? l.get(r)]));
-  const base = compareRegimes(r);
+  const base = compareRegimes(forFiling(r));
   const out = h("div", { class: "wi-out" });
   const draw = () => {
     const x = structuredClone(r);
     x.deductions.s123 = { ...(x.deductions.s123 || {}) };
     for (const l of lv) if (vals[l.k] !== (l.init ?? l.get(r))) l.set(x, vals[l.k]);
-    const c = compareRegimes(x);
+    const c = compareRegimes(forFiling(x));
     if (out.childElementCount) out.classList.add("live");
     const bestNow = c[c.better].summary.netTax, bestBase = base[base.better].summary.netTax;
     const d = bestNow - bestBase;
@@ -197,12 +198,13 @@ export function stepFooter(route, skip = () => false) {
   return h("nav", { class: "stepfoot", "aria-label": "Step navigation" },
     prev ? h("a", { class: "btn btn-ghost", href: `#/${prev[0]}` }, "← ", prev[1]) : h("span"),
     h("div", { class: "stepfoot-mid" }, h("div", { class: "progress" }, h("div", { class: "progress-bar", style: `width:${pct}%` })), h("small", { class: "muted" }, `Page ${i + 1} of ${STEP_ORDER.length}`)),
-    next ? h("a", { class: "btn btn-primary", href: `#/${next[0]}` }, next[1], " →") : h("a", { class: "btn btn-primary", href: "#/" }, "Back to overview"));
+    next ? h("a", { class: "btn btn-primary", href: `#/${next[0]}` }, next[1], " →") : h("a", { class: "btn btn-primary", href: "#/" }, "Back to Home"));
 }
 
-// ------------------------------------------------------------------ mobile menu
-export function initMobileMenu(nav, host) {
-  const btn = h("button", { class: "icon-btn menu-btn", "aria-label": "Menu", onclick: () => document.body.classList.toggle("nav-open") }, "☰");
-  host.prepend(btn);
-  nav.addEventListener("click", (e) => { if (e.target.closest("a")) document.body.classList.remove("nav-open"); });
+// ------------------------------------------------------------------ the menu on a phone: opened by "More" in the bottom bar
+export function initMobileMenu(nav) {
+  const close = () => document.body.classList.remove("nav-open");
+  document.body.append(h("div", { class: "scrim", onclick: close }));
+  nav.addEventListener("click", (e) => { if (e.target.closest("a")) close(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
 }

@@ -17,6 +17,16 @@ password-protected ones (AIS, TIS, Form 26AS).
 Your data is stored only in your browser's localStorage, as plain text, so keep FileVault on (Settings shows whether it is).
 Back up from Settings, with a password.
 
+## Home and File ITR
+
+- **Home** shows the one number that matters today, what to do next, both regimes, and the dates ahead. It follows this computer's clock: year in progress (to 31 March), get ready to file (to 15 June), file (to 31 July), late return (to 31 December), closed. `public/js/calendar.js` decides the stage; tests in `test/calendar.test.js`.
+- The tax follows the date too. After 31 July an unfiled return carries the late fee and interest, and the old regime is off. Once you mark it as filed, it keeps the date you filed.
+- To see another day, add it to the address: `http://127.0.0.1:4317/?today=2027-04-10`. A banner says it is a preview, and a return can't be marked as filed in it.
+- **File ITR** is four steps: your details, income and Form 130, deductions, summary. Each section opens in place and uses the same fields as the single pages. Where Form 168 / AIS has more than you entered, it asks which figure is right.
+- ITR-1 or ITR-2 is chosen from rule 164 (`form.js`), with the reasons. Business or freelance income (ITR-3, ITR-4) is not covered.
+- The app does not submit anything. The last step hands over to the e-filing portal, and you note the filing and e-verification dates.
+- Fonts (Plus Jakarta Sans, Inter) are served from `public/fonts`, under the SIL Open Font License.
+
 ## What's inside
 
 | Part | What it does |
@@ -51,7 +61,7 @@ A coverage check during development matched source and parsed word counts to wit
 - Rates are for tax year 2026-27. To add a later year, add its entry to `RATES` from that year's Act and Finance Act, with tests.
 - Rupee limits in s.82, 85 and 86 are counted over all sales of the year; the other conditions of those sections are for you to check.
 - SBI TT buying rates (rule 206) must be entered per transaction – check them against SBI's published card rates.
-- The ITR forms themselves are prescribed separately (s.263(2), rule 164) and are not in the books; the worksheet groups figures the way past forms did.
+- The printed ITR forms are not in the books: rule 164 says who uses which form, and the worksheet groups figures the way past forms did.
 - Not professional advice. Review with a chartered accountant before filing.
 
 ## Your own data
@@ -61,7 +71,7 @@ Example figures in the code (`sample.js`, tests) are invented; keep it that way.
 
 ## Using it for anyone (v2)
 
-1. **People** (top-left menu): add a person for each colleague or family member. Each has their own data for every tax year. Export or import per person from Settings.
+1. **People** (the name at the top, or All pages): add a person for each colleague or family member. Each has their own data for every tax year. Export or import per person from Settings.
 2. **About the person**: residency, date of birth, and yes/no answers ("I pay rent", "I have RSUs", …).
 3. **Documents**: a checklist built from those answers. It says what each document is, where to get it, and which page it feeds. Tick items off, print it, or copy it as text to send to someone.
 4. **Enter income**. Imports:
@@ -104,15 +114,15 @@ Each amount field with a legal cap shows it next to the label (e.g. "Max ₹50,0
 ## Interactive features
 
 - **What-if sliders** (What to do page): own NPS, s.123 investments, health insurance, rent, employer NPS % and extra income. Both regimes are recalculated live, and nothing is saved until you click "Apply to return".
-- **Charts**: regime comparison bars (tax, surcharge and cess) and where the income comes from, on the Overview and What to do pages.
+- **Charts**: regime comparison bars (tax, surcharge and cess) and where the income comes from, on the What to do page, and the income bar on Home.
 - **Search palette**: press ⌘K / Ctrl K or `/` to jump to a page, switch person or run an action.
 - **Light/dark theme** button in the header. The first visit follows your system setting.
 - **Collapsible cards**: click a card header. The state is remembered for the browser session.
-- **Previous/next footer** with progress on every step page, animated totals in the tax bar, and a slide-in menu on phones.
+- **Previous/next footer** with progress on every step page, animated totals in the tax bar, and a bottom bar with a slide-in list of all pages on phones.
 
 ## Guided setup
 
-New returns open on **★ Guided setup**. It goes one section at a time (only the sections your yes/no answers need):
+New returns open on **Guided setup**. It goes one section at a time (only the sections your yes/no answers need):
 
 1. **Upload the documents** for the section: PDF, Excel, CSV, Word, or a photo / screenshot. Several at once is fine.
    Scanned PDFs and images are read with on-device text recognition (Apple Vision, `tools/ocr.swift`, built on first use).

@@ -2,13 +2,14 @@
 import { store, getPath, setPath, uid } from "./store.js";
 import { compareRegimes, regimeInUse } from "./engine/compute.js";
 import { parseAmount } from "./engine/money.js";
+import { forFiling } from "./calendar.js";
 
 // ---------- regime context, cached for one render (store.version changes on every edit)
 let ctx = { v: -1 };
 function regimeCtx() {
   if (ctx.v !== store.version || ctx.ret !== store.ret) {
     let c = null;
-    try { c = compareRegimes(store.ret); } catch { /* bad input: no figures */ }
+    try { c = compareRegimes(forFiling(store.ret)); } catch { /* bad input: no figures */ }
     ctx = { v: store.version, ret: store.ret, c, savings: new Map() };
   }
   return ctx;
@@ -28,7 +29,7 @@ export function savingFor(path) {
     setPath(x, path, 0);
     let s = null;
     try {
-      const w = compareRegimes(x);
+      const w = compareRegimes(forFiling(x));
       s = { old: Math.round(w.old.summary.netTax - k.c.old.summary.netTax), new: Math.round(w.new.summary.netTax - k.c.new.summary.netTax) };
     } catch { /* leave null */ }
     k.savings.set(path, s);
@@ -67,6 +68,18 @@ const ICONS = {
   lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
   spark: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/>',
   edit: '<path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4z"/><path d="m13.5 6.5 4 4"/>',
+  home: '<path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/>',
+  file: '<path d="M7 3h7l5 5v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>',
+  vault: '<path d="M4 7a2 2 0 0 1 2-2h3.5l2 2.5H18a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/>',
+  more: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+  side: '<rect x="4" y="5" width="16" height="14" rx="3"/><path d="M10 5v14"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M12 4v2.5M12 17.5V20M4 12h2.5M17.5 12H20M6.3 6.3l1.8 1.8M15.9 15.9l1.8 1.8M6.3 17.7l1.8-1.8M15.9 8.1l1.8-1.8"/>',
+  people: '<circle cx="9" cy="8.5" r="3.2"/><path d="M3.5 19c.6-3.2 2.8-5 5.5-5s4.900 1.800 5.500 5M16 5.800a3 3 0 0 1 0 5.600M17.500 14.300c1.800.700 2.800 2.300 3.100 4.700"/>',
+  check: '<path d="M5 12.500l4.500 4.500L19 7.500"/>',
+  clock: '<circle cx="12" cy="12" r="8.500"/><path d="M12 7.500V12l3 2"/>',
+  alert: '<path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.2"/>',
+  down: '<path d="M7 10l5 5 5-5"/>',
+  arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
   eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
 };
 export const icon = (name, size = 20) => h("span", { class: "icon", "aria-hidden": "true", html: `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ""}</svg>` });
@@ -218,6 +231,24 @@ export function field({ path, label, type = "money", help, cite, options, placeh
     help ? h("div", { class: "help" }, help) : null,
     missing ? h("div", { class: "req-msg" }, "Required") : bad ? h("div", { class: "req-msg" }, bad) : null);
   return wrap;
+}
+
+// A small status label: kind is "ok", "warn" or "quiet".
+export const chip = (kind, text) => h("span", { class: `tagline ${kind}` }, kind === "ok" ? icon("check", 13) : kind === "warn" ? icon("clock", 13) : null, text);
+// A plain-English explanation behind a "?".
+export const tip = (term, text, right = false) => h("span", { class: `tip${right ? " right" : ""}` }, h("button", { type: "button", "aria-label": `What is ${term}?` }, "?"), h("span", { role: "tooltip" }, h("b", {}, term), ` ${text}`));
+// A section that opens in place. It stays open while the page redraws after an edit; its content is built only when open.
+const openFolds = new Set(), seenFolds = new Set();
+export function fold({ id, title, sub, value, label, body, startOpen = false }) {
+  if (startOpen && !seenFolds.has(id)) openFolds.add(id);
+  seenFolds.add(id);
+  const open = openFolds.has(id);
+  const toggle = (e) => { e.preventDefault(); open ? openFolds.delete(id) : openFolds.add(id); store.refresh(); };
+  return h("details", { class: "fold", open },
+    h("summary", { id: `fold-${id}`, onclick: (e) => { if (!e.target.closest(".tip")) toggle(e); else e.preventDefault(); } },
+      h("span", { class: "fold-main" }, h("span", { class: "fold-title" }, title, label), sub ? h("span", { class: "fold-sub" }, sub) : null),
+      value != null ? h("span", { class: "fold-val" }, value) : null, h("span", { class: "fold-chev" }, icon("down", 20))),
+    open ? h("div", { class: "fold-body" }, body()) : null);
 }
 
 export function grid(...fields) { return h("div", { class: "grid" }, fields); }

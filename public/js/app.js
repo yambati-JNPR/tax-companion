@@ -1,5 +1,5 @@
 import { store } from "./store.js";
-import { h, inr } from "./ui.js";
+import { h, inr, icon } from "./ui.js";
 import * as V from "./views.js";
 import { renderLaw, peek } from "./law.js";
 import { documentsView } from "./documents.js";
@@ -8,17 +8,20 @@ import { animNum, initTheme, initPalette, enhanceCards, stepFooter, initMobileMe
 import { regimeInUse } from "./engine/compute.js";
 import { SUPPORTED_YEARS, TAX_YEAR } from "./engine/rates.js";
 import { guide } from "./guide.js";
+import { home, hasFigures } from "./home.js";
+import { file } from "./file.js";
+import { today, previewDate, yearStatus, dayMonthYear } from "./calendar.js";
 
+// The three places everything starts from, then every single page under "More".
+const TABS = [["", "Home", "home"], ["file", "File ITR", "file"], ["documents", "Documents", "vault"]];
 const NAV = [
-  ["", [["", "Overview"]]],
-  ["Steps", [["guide", "★ Guided setup"], ["profile", "1 · About the person"], ["documents", "2 · Documents"], ["salary", "3 · Salary & stock awards"], ["property", "   House property"], ["cg", "   Capital gains"], ["other", "   Other & foreign income"],
-    ["deductions", "4 · Deductions"], ["taxes", "   Taxes paid"], ["ais", "   AIS check"], ["advice", "5 · What to do"], ["computation", "   Regimes line by line"], ["worksheet", "6 · Return worksheet"], ["checklist", "   Filing checklist"]]],
-  ["Plan", [["advance", "Advance tax"]]],
-  ["Understand", [["guides", "Guides"], ["law", "Law library"], ["concordance", "Old → new sections"]]],
-  ["", [["people", "People"], ["settings", "Settings"]]],
+  ["Fill in", [["guide", "Guided setup"], ["profile", "About the person"], ["salary", "Salary and stock awards"], ["property", "House property"], ["cg", "Capital gains"], ["other", "Other and foreign income"], ["deductions", "Deductions"], ["taxes", "Taxes paid"]]],
+  ["Check and plan", [["ais", "Form 168 / AIS check"], ["advice", "What to do"], ["computation", "Regimes line by line"], ["advance", "Advance tax"], ["worksheet", "Return worksheet"], ["checklist", "Filing checklist"]]],
+  ["Learn", [["guides", "Guides"], ["law", "Law library"], ["concordance", "Old → new sections"]]],
+  ["App", [["people", "People"], ["settings", "Settings"]]],
 ];
 const ROUTES = {
-  "": V.dashboard, checklist: V.checklist, profile: V.profile, documents: documentsView, salary: V.salary, property: V.property, cg: V.capitalGains,
+  "": home, file, checklist: V.checklist, profile: V.profile, documents: documentsView, salary: V.salary, property: V.property, cg: V.capitalGains,
   other: V.otherIncome, deductions: V.deductions, taxes: V.taxesPaid, computation: V.computation, worksheet: V.worksheet,
   advance: V.advance, guides: V.guides, concordance: V.concordance, settings: V.settings, people: V.people, advice: adviceView,
   start: V.start, ais: V.aisCheck, guide,
@@ -26,6 +29,7 @@ const ROUTES = {
 
 const main = document.getElementById("main");
 const nav = document.getElementById("nav");
+const tabs = document.getElementById("tabs");
 const bar = document.getElementById("taxbar");
 const drawer = document.getElementById("drawer");
 
@@ -37,20 +41,40 @@ function parseHash() {
 }
 
 // Pages the Start answers say aren't needed are left out of the menu (still reachable, and "show" brings them back).
-let showAllPages = sessionStorage.getItem("itrc-show-all") === "1";
+const remember = { get: (k) => { try { return localStorage.getItem(k) === "1"; } catch { return false; } }, set: (k, v) => { try { localStorage.setItem(k, v ? "1" : "0"); } catch { /* not kept */ } } };
+let showAllPages = sessionStorage.getItem("itrc-show-all") === "1", moreOpen = remember.get("itr-companion:more"), narrow = remember.get("itr-companion:narrow");
+const tabLink = (route, [k, label, ic]) => h("a", { href: `#/${k}`, class: `tab${route === k ? " active" : ""}`, "aria-current": route === k ? "page" : null, title: narrow ? label : null }, icon(ic, 21), h("span", {}, label));
 function drawNav(route) {
-  const hidden = [];
-  nav.replaceChildren(...NAV.map(([group, items]) => h("div", { class: "nav-group" }, group ? h("div", { class: "nav-title" }, group) : null,
+  const hidden = [], inMore = NAV.some(([, items]) => items.some(([k]) => k === route)), open = moreOpen || inMore;
+  document.body.classList.toggle("nav-narrow", narrow);
+  const groups = NAV.map(([group, items]) => h("div", { class: "nav-group" }, h("div", { class: "nav-title" }, group),
     items.map(([k, label]) => {
       const off = k !== route && V.pageHidden(k);
-      if (off) hidden.push(label.trim());
+      if (off) hidden.push(label);
       if (off && !showAllPages) return null;
-      return h("a", { href: `#/${k}`, class: `${route === k ? "active" : ""} ${label.startsWith("   ") ? "sub" : ""} ${off ? "nav-off" : ""}` }, label.trim());
+      return h("a", { href: `#/${k}`, class: `${route === k ? "active" : ""} ${off ? "nav-off" : ""}`, "aria-current": route === k ? "page" : null }, label);
     }),
-    group === "Steps" && hidden.length ? h("button", { class: "nav-more", onclick: () => { showAllPages = !showAllPages; sessionStorage.setItem("itrc-show-all", showAllPages ? "1" : "0"); drawNav(route); },
-      title: hidden.join(", ") }, showAllPages ? "Hide pages you don't need" : `${hidden.length} page${hidden.length > 1 ? "s" : ""} hidden · show`) : null)));
+    group === "Fill in" && hidden.length ? h("button", { class: "nav-more", onclick: () => { showAllPages = !showAllPages; sessionStorage.setItem("itrc-show-all", showAllPages ? "1" : "0"); drawNav(route); },
+      title: hidden.join(", ") }, showAllPages ? "Hide pages you don't need" : `${hidden.length} page${hidden.length > 1 ? "s" : ""} hidden · show`) : null));
+  const scroll = nav.scrollTop;
+  nav.replaceChildren(
+    h("a", { class: "brand", href: "#/" }, h("span", { class: "logo" }, "₹"), h("span", { class: "brand-name" }, "ITR Companion")),
+    h("div", { class: "nav-tabs" }, TABS.map((t) => tabLink(route, t)),
+      h("button", { class: `tab${inMore ? " active" : ""}`, "aria-expanded": String(open && !narrow), title: narrow ? "More" : null, onclick: () => {
+        if (narrow) { narrow = false; remember.set("itr-companion:narrow", false); moreOpen = true; } else moreOpen = !open;
+        remember.set("itr-companion:more", moreOpen); drawNav(route); if (!moreOpen && inMore) nav.classList.add("more-shut"); else nav.classList.remove("more-shut");
+      } }, icon("more", 21), h("span", {}, "All pages"), h("span", { class: "tab-chev" }, icon("down", 18)))),
+    h("div", { class: `nav-all${open ? " open" : ""}` }, groups),
+    h("button", { class: "tab nav-fold", "aria-label": narrow ? "Expand menu" : "Collapse menu", onclick: () => { narrow = !narrow; remember.set("itr-companion:narrow", narrow); drawNav(route); } }, icon("side", 21), h("span", {}, "Collapse")));
+  nav.scrollTop = scroll;
+  tabs.replaceChildren(...TABS.map((t) => tabLink(route, t)), h("button", { class: `tab${inMore ? " active" : ""}`, onclick: () => document.body.classList.toggle("nav-open") }, icon("more", 21), h("span", {}, "More")));
+}
+function previewBanner() {
+  const d = previewDate();
+  return d ? h("div", { class: "preview-bar", role: "status" }, h("span", {}, "Preview: this is how the app looks on ", h("b", {}, dayMonthYear(d)), "."), h("a", { href: `${location.pathname}${location.hash}` }, "Back to today")) : null;
 }
 
+const YEAR_WORD = { before: "", during: " (in progress)", prep: " (to file)", file: " (to file)", late: " (late)", closed: " (closed)", filed: " (filed)" };
 const who = document.getElementById("who");
 function drawWho() {
   const sel = h("select", { "aria-label": "Person", onchange: (e) => {
@@ -60,7 +84,7 @@ function drawWho() {
     store.people.map((p) => h("option", { value: p.id, selected: p.id === store.person.id }, p.name)),
     h("option", { value: "__manage" }, "＋ Add / manage people…"));
   const yr = h("select", { "aria-label": "Tax year", onchange: (e) => store.setYear(e.target.value) },
-    V.yearChoices().map((y) => h("option", { value: y, selected: y === store.year }, `TY ${y}${SUPPORTED_YEARS.includes(y) ? "" : " (no rates)"}`)));
+    V.yearChoices().map((y) => h("option", { value: y, selected: y === store.year }, `${y}${SUPPORTED_YEARS.includes(y) ? YEAR_WORD[yearStatus(y, today(), store.person.returns[y]?.filing).stage] : " (no rates)"}`)));
   who.replaceChildren(sel, yr);
 }
 
@@ -97,6 +121,7 @@ async function render(fresh = false) {
   drawNav(route);
   drawWho();
   drawBar();
+  document.body.classList.toggle("plain-top", route === "" || route === "file"); // these pages show the totals themselves
   const scroll = window.scrollY;
   const focusId = document.activeElement?.id;
   try {
@@ -105,8 +130,8 @@ async function render(fresh = false) {
     else {
       // a new return opens on the guided setup
       const r0 = store.ret;
-      const view = route === "" && !r0.guide?.finished && !r0.onboarded && !r0.salary.employers.length ? guide : ROUTES[route] || V.dashboard;
-      main.replaceChildren(view());
+      const view = route === "" && !r0.guide?.finished && !r0.onboarded && !hasFigures(r0) && !Object.keys(r0.guide || {}).length ? guide : ROUTES[route] || home;
+      main.replaceChildren(...[previewBanner(), view(rest)].filter(Boolean));
       const foot = stepFooter(route, (k) => V.pageHidden(k));
       if (foot) main.append(foot);
       main.classList.toggle("fresh", fresh);
@@ -154,10 +179,10 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape") drawer.que
 
 // header extras: search, theme, mobile menu
 const actions = document.getElementById("top-actions");
-actions.append(h("button", { class: "search-btn", "aria-label": "Search pages and actions", onclick: () => openPalette() }, "Search", h("kbd", {}, navigator.platform.includes("Mac") ? "⌘K" : "Ctrl K")));
+actions.append(h("button", { class: "search-btn", "aria-label": "Search pages and actions", onclick: () => openPalette() }, h("span", {}, "Search"), h("kbd", {}, navigator.platform.includes("Mac") ? "⌘K" : "Ctrl K")));
 const setTheme = initTheme(actions);
-initMobileMenu(nav, document.querySelector(".top"));
-const openPalette = initPalette(NAV, [
+initMobileMenu(nav);
+const openPalette = initPalette([["", TABS.map(([k, label]) => [k, label])], ...NAV], [
   { label: "Add a person", hint: "Action", run: () => { location.hash = "#/people"; } },
   { label: "Toggle dark mode", hint: "Action", run: () => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark") },
   { label: "Try what-if sliders", hint: "Action", run: () => { location.hash = "#/advice"; } },
@@ -165,5 +190,11 @@ const openPalette = initPalette(NAV, [
   { label: "Print document checklist", hint: "Action", run: () => { location.hash = "#/documents"; setTimeout(() => window.print(), 300); } },
   { label: "Load example data (current person)", hint: "Action", run: () => V.loadExample() },
 ]);
+
+// The app can stay open for days: when the date changes, draw the page for the new day.
+let drawnOn = today();
+const newDay = () => { if (document.visibilityState === "visible" && today() !== drawnOn) { drawnOn = today(); store.refresh(); } };
+document.addEventListener("visibilitychange", newDay);
+setInterval(newDay, 60000);
 
 render(true);

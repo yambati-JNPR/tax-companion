@@ -1,6 +1,7 @@
 // "What should I do?" – regime recommendation and tax-saving options.
 // Every saving is computed by re-running the full computation with the change applied, so it already
 // reflects slabs, surcharge (and marginal relief), cess and caps. Nothing here is investment advice.
+import { forFiling } from "./calendar.js";
 import { store } from "./store.js";
 import { h, inr, card, citeChips, callout } from "./ui.js";
 import { compareRegimes } from "./engine/compute.js";
@@ -15,7 +16,7 @@ const what = (c) => c.better;
 function tryChange(r, base, apply) {
   const x = structuredClone(r);
   apply(x);
-  const c = compareRegimes(x);
+  const c = compareRegimes(forFiling(x));
   return { saving: Math.round(best(base) - best(c)), regime: what(c), c };
 }
 
@@ -104,7 +105,7 @@ const PLACES = [
 export function adviceView() {
   const r = store.ret;
   let c;
-  try { c = compareRegimes(r); } catch { return h("div", {}, callout("warn", "Enter income first – then this page shows what to do.")); }
+  try { c = compareRegimes(forFiling(r)); } catch { return h("div", {}, callout("warn", "Enter income first – then this page shows what to do.")); }
   const reg = what(c);
   const rr = regimeReasons(r, c);
   const lv = levers(r, c);
