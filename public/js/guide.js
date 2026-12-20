@@ -14,6 +14,7 @@ import { parseAis } from "./importers/ais.js";
 import { parseRentReceipt, combineRent } from "./importers/rent.js";
 import { fromWorkbook, fromPdfText, SHEET_KEYS, blankOf } from "./sheets.js";
 import { isMerrillBalance, BALANCE_HELP } from "./importers/merrill.js";
+import { isItcs, parseItcs } from "./importers/itcs.js";
 import { isNpsStatement, parseNps } from "./importers/nps.js";
 import { isMerrillTrade, parseMerrillTrade } from "./importers/merrill-sale.js";
 import * as P from "./proposals.js";
@@ -91,6 +92,7 @@ async function readFile(file, sec) {
     [/FORM\s*NO\.?\s*(16|130)\b/i.test(text) && /PART\s*B|Details of Salary|Gross Salary/i.test(text), "Form 16", () => P.fromForm16(parseForm16(text), r, store.year)],
     [/INDIAN INCOME TAX RETURN/.test(text), "Filed ITR", () => P.fromItr(parseItr(text), r, store.year)],
     [/Annual Information Statement|Taxpayer Information Summary/i.test(text), "AIS / TIS", () => P.fromAis(parseAis(text), r, store.year)],
+    [isItcs(text), "Tax computation statement", () => P.fromItcs(parseItcs(text), r, store.year)],
     [isNpsStatement(text), "NPS statement", () => P.fromNps(parseNps(text), r, store.year)],
     [isMerrillTrade(text), "Merrill trade confirmation", () => P.fromMerrillTrade(parseMerrillTrade(text), r)],
     [/earnings/i.test(text) && /deductions/i.test(text) && /pay\s*slip|payslip|salary slip|month of/i.test(text) && !/Tax Projection/i.test(text), "Payslip", () => P.fromPayslip(parsePayslip(text), r, store.year)],

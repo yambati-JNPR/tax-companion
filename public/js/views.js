@@ -21,6 +21,7 @@ import { writeXlsx } from "./importers/xlsx-write.js";
 import { SHEET_KEYS, sheetName, toWorkbook, fromWorkbook, fromPdfText, pathOf, isList } from "./sheets.js";
 import { isMerrillBalance, BALANCE_HELP } from "./importers/merrill.js";
 import { isMerrillTrade, parseMerrillTrade } from "./importers/merrill-sale.js";
+import { isItcs, parseItcs } from "./importers/itcs.js";
 import { isNpsStatement, parseNps } from "./importers/nps.js";
 import { cardUrl, monthBefore, monthEnd, sharesLeft } from "./foreign.js";
 import { parseCsvLine, readCapitalGainsCsv, CSV_COLS } from "./importers/csv.js";
@@ -93,6 +94,7 @@ const READERS = {
   form16: { kind: "Form 16 / Form No. 130", test: (t) => /FORM\s*NO\.?\s*(16|130)\b/i.test(t) && /PART\s*B|Details of Salary|Gross Salary/i.test(t), read: (t) => P.fromForm16(parseForm16(t), R(), store.year) },
   itr: { kind: "Filed ITR", test: (t) => /INDIAN INCOME TAX RETURN/.test(t), read: (t) => P.fromItr(parseItr(t), R(), store.year) },
   ais: { kind: "AIS / TIS", test: (t) => /Annual Information Statement|Taxpayer Information Summary/i.test(t), read: (t) => P.fromAis(parseAis(t), R(), store.year) },
+  itcs: { kind: "Tax computation statement", test: isItcs, read: (t) => P.fromItcs(parseItcs(t), R(), store.year) },
   nps: { kind: "NPS statement", test: isNpsStatement, read: (t) => P.fromNps(parseNps(t), R(), store.year) },
   merrillTrade: { kind: "Merrill trade confirmation", test: isMerrillTrade, read: (t) => P.fromMerrillTrade(parseMerrillTrade(t), R()) },
   payslip: { kind: "Payslip", test: (t) => /earnings/i.test(t) && /deductions/i.test(t) && /pay\s*slip|payslip|salary slip|month of/i.test(t) && !/Tax Projection/i.test(t), read: (t) => P.fromPayslip(parsePayslip(t), R(), store.year) },
@@ -481,7 +483,7 @@ export function salary() {
   const totalRsu = r.rsuVests.reduce((a, v) => a + rsuPerq(v), 0);
   const govt = R().profile?.employerType === "govt", NPS = ACT.salary.employerNpsPct;
   return h("div", {}, head("Salary & stock awards", "Upload Form 16 after the year ends, or your latest payslip during the year. You can also type the yearly totals."),
-    sheetTools(["employers", "rent", "rsuVests"], { note: "Form 16, a payslip, an Excel sheet, or vest confirmations from your stock-plan site." }),
+    sheetTools(["employers", "rent", "rsuVests"], { note: "Form 16, payroll's tax computation statement, a payslip, an Excel sheet, or vest confirmations from your stock-plan site." }),
     card("Employers", listEditor({
       path: "salary.employers", title: "Employer", addLabel: "Add employer", itemTitle: (e) => e.name || "Employer",
       empty: "No employer yet. Add one for each employer you worked for during the year, or upload Form 16.",

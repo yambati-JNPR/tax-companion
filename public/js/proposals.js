@@ -58,8 +58,12 @@ export function fromNps(p, ret, taxYear) {
     else {
       const e = list[i], name = e.name || "Employer", c = setChange(ret, `salary.employers.${i}.employerNps`, emp, `${name} – Employer's NPS contribution`, "money", src);
       if (c) {
-        changes.push(c, { id: cid(), t: "set", path: `salary.employers.${i}.npsInPay`, label: "Is it already inside the pay figures you entered?", type: "bool", value: !!e.npsInPay, old: !!e.npsInPay, src: "Not in the statement: you decide", include: true });
-        notes.push("If this NPS was cut from your salary and the pay you entered is the amount before that cut, it is already inside your pay: answer Yes to that question. With No, it is added to your pay and then deducted, which changes nothing up to the limit.");
+        if (Number(e.employerNps) > emp && p.to && p.to < end) {
+          // payroll's full-year figure is already there: a statement up to today would lower it
+          changes.push({ ...c, include: false });
+          notes.push(`Your return already has ${rupee(Number(e.employerNps))} of employer NPS, probably payroll's full-year figure. This statement shows ${rupee(emp)} paid in so far, so that line isn't ticked.`);
+        } else changes.push(c, { id: cid(), t: "set", path: `salary.employers.${i}.npsInPay`, label: "Is it already inside the pay figures you entered?", type: "bool", value: !!e.npsInPay, old: !!e.npsInPay, src: "Not in the statement: you decide", include: true });
+        if (changes.at(-1).type === "bool") notes.push("If this NPS was cut from your salary and the pay you entered is the amount before that cut, it is already inside your pay: answer Yes to that question. With No, it is added to your pay and then deducted, which changes nothing up to the limit.");
       }
     }
     const basic = list.reduce((a, e) => a + (Number(e.basic) || 0) + (Number(e.da) || 0), 0);
@@ -186,6 +190,36 @@ export function fromPayslip(p, ret, year) {
   const notes = ["A payslip is projected to March at this month's pay. Bonuses and raises still to come are not in it."];
   if (p.healthPremiumYtd) notes.push(`Health-insurance premium of ${Math.round(p.healthPremiumYtd)} deducted so far: add it under Deductions for the people it covers.`);
   return { notes, changes: [...employerChanges(ret, i, emp, src), setChange(ret, "deductions.s123.epf", Math.round(p.epf + p.vpf), "Your EPF / VPF (80C)", "money", src), setChange(ret, "documents.itcs", "have", "Documents: payslip", "text")].filter(Boolean) };
+}
+
+// Payroll's tax computation statement: the whole year's pay, each box filled from the lines that belong to it.
+export function fromItcs(p, ret, year) {
+  if (p.taxYear && p.taxYear !== year) return { changes: [], notes: [`This statement is for ${p.taxYear}, not ${year}. Choose ${p.taxYear} at the top, then upload it again.`] };
+  const list = ret.salary?.employers || [], rs = (v) => `₹${Math.round(v).toLocaleString("en-IN")}`;
+  let i = findEmployer(ret, p.employer, p.tan);
+  if (i < 0 && list.length === 1 && !list[0].name) i = 0;
+  const when = p.month ? ` (${p.month})` : "", from = (k) => p.lines.filter((l) => l.to === k).map((l) => `${l.label} ${l.total.toLocaleString("en-IN")}`).join(" + ") || `Not on the statement${when}`;
+  const emp = { ...p.pay, professionalTax: p.professionalTax, ...(p.tds != null ? { tds: p.tds } : {}), npsInPay: false };
+  const notes = [...p.warnings, `All pay lines add up to ${rs(p.gross)}, the statement's gross salary. These are full-year figures: paid so far plus what payroll expects until March.`];
+  if (p.warnings.length) notes.splice(p.warnings.length, 1, "These are full-year figures: paid so far plus what payroll expects until March.");
+  const changes = [];
+  if (i < 0) {
+    changes.push(addChange("employers", { name: p.employer || "Employer", tan: p.tan, ...emp }, `Tax computation statement${when}`));
+    if (list.length) notes.push(`This adds a new employer next to ${list.map((e) => e.name || "an unnamed one").join(", ")}. If they are the same employer, remove the old entry, or your pay counts twice.`);
+  } else {
+    const name = list[i].name || "Employer";
+    if (!list[i].name && p.employer) changes.push(setChange(ret, `salary.employers.${i}.name`, p.employer, "Employer", "text", "top of the statement"));
+    if (!list[i].tan && p.tan) changes.push(setChange(ret, `salary.employers.${i}.tan`, p.tan, `${name} – Employer TAN`, "text", "Company TAN"));
+    for (const [k, v] of Object.entries(emp)) changes.push(setChange(ret, `salary.employers.${i}.${k}`, v, `${name} – ${labelOf("employers", k).label}`, labelOf("employers", k).type,
+      k === "tds" ? "Tax deducted so far + balance for the remaining months" : k === "npsInPay" ? "The statement lists NPS as its own line" : k === "professionalTax" ? "Tax on Employment" : from(k)));
+  }
+  if (p.tds != null && p.tds !== p.tdsSoFar) notes.push(`Tax deducted is entered as ${rs(p.tds)} for the full year: ${rs(p.tdsSoFar)} so far, and the rest by March. Use Form 16's figure when you file.`);
+  const usd = (ret.rsuVests || []).reduce((a, v) => a + (Number(v.shares) || 0) * (Number(v.fmvUsd) || 0), 0), mine = (ret.rsuVests || []).reduce((a, v) => a + (Number(v.perquisiteInr) || (Number(v.shares) || 0) * (Number(v.fmvUsd) || 0) * (Number(v.ttbr) || 0)), 0), theirs = p.pay.rsuPerquisite;
+  if (theirs && usd && Math.abs(theirs - mine) > 100) notes.push(`Payroll values your RSU at ${rs(theirs)}; your vest letters and SBI's rates give ${rs(mine)}. Payroll's figure works out to about ₹${(theirs / usd).toFixed(2)} a dollar. It is used here because Form 16 will carry it. Ask payroll which rate they used.`);
+  if (p.exempt) notes.push(`Payroll also shows ${rs(p.exempt)} exempt under section 10 (HRA, LTA and similar). That isn't filled in: enter it on the Salary page.`);
+  if (p.deductions - (p.nps || 0) > 1) notes.push(`Payroll also counts ${rs(p.deductions - (p.nps || 0))} of other deductions. Enter those on the Deductions page.`);
+  if (changes.some(Boolean)) changes.push(setChange(ret, "documents.itcs", "have", "Documents: tax computation statement", "text", "this file"));
+  return { notes, changes: changes.filter(Boolean) };
 }
 
 export function fromItr(p, ret, year) {
