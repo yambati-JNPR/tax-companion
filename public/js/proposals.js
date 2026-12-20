@@ -27,6 +27,13 @@ function addChange(key, item, src) {
   return { id: cid(), t: "add", list: pathOf(key), key, listName: sheetName(key), item: { ...blankOf(key), ...item, id: uid() }, fields: fieldsOf(key).filter((f) => !empty(getPath(item, f.key))), src, include: true };
 }
 
+// Vest documents never carry the rupee rate: say which day's rate is needed (rules:206 Table Sl. 1).
+function rateNotes(vests) {
+  const days = new Set(vests.filter((v) => v.date && !Number(v.ttbr) && !Number(v.perquisiteInr))
+    .map((v) => new Date(Date.UTC(Number(v.date.slice(0, 4)), Number(v.date.slice(5, 7)) - 1, 0)).toISOString().slice(0, 10)));
+  return [...days].sort().map((d) => ({ id: cid(), t: "note", text: `Still to add: SBI's TT buying rate for ${new Date(`${d}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })} (or SBI's last rate before it). Until then these vests show as ₹0.` }));
+}
+
 // ------------------------------------------------------------------ from the generic readers (sheets.js)
 // found: fromWorkbook / fromPdfText output. patchHouse: index of the house a loan certificate belongs to.
 export function fromFound(found, ret, { patchHouse } = {}) {
@@ -73,6 +80,7 @@ export function fromFound(found, ret, { patchHouse } = {}) {
       const { __src, id, ...rest } = item;
       changes.push(addChange(imp.key, rest, __src));
     }
+    if (imp.key === "rsuVests") changes.push(...rateNotes(m.list.slice(list.length)));
     if (m.skipped) changes.push({ id: cid(), t: "note", text: `${m.skipped} row${m.skipped > 1 ? "s" : ""} from ${sheetName(imp.key)} already entered, skipped.` });
   }
   return changes;

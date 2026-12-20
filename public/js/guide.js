@@ -12,6 +12,7 @@ import { parseForm16, parseItr, parsePayslip } from "./importers/form16.js";
 import { parseAis } from "./importers/ais.js";
 import { parseRentReceipt, combineRent } from "./importers/rent.js";
 import { fromWorkbook, fromPdfText, SHEET_KEYS, blankOf } from "./sheets.js";
+import { isMerrillBalance, BALANCE_HELP } from "./importers/merrill.js";
 import * as P from "./proposals.js";
 
 const num = (v) => Number(v) || 0;
@@ -104,7 +105,10 @@ async function readFile(file, sec) {
   let found = fromPdfText(text, sec.keys?.length ? sec.keys : SHEET_KEYS);
   if (!Object.keys(found).length) found = fromPdfText(text, SHEET_KEYS);
   const changes = P.fromFound(found, r);
-  if (!changes.length) t.notes.push("Nothing matched this section's fields. Type the figures into the form below, or try the document's PDF or Excel download instead.");
+  const warnings = Object.values(found).flatMap((f) => f.warnings || []);
+  t.notes.push(...warnings);
+  if (!changes.length && isMerrillBalance(text)) t.notes.push(BALANCE_HELP);
+  else if (!changes.length && !warnings.length) t.notes.push("Nothing matched this section's fields. Type the figures into the form below, or try the document's PDF or Excel download instead.");
   return { ...t, kind: (method === "word" ? "Word document" : ocr ? "Image" : "PDF") + (ocr ? " (read with OCR)" : ""), changes };
 }
 

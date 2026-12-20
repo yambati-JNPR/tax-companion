@@ -8,6 +8,7 @@
 // No DOM and no store here, so it is easy to test in Node.
 
 import { getPath, setPath, uid } from "./store.js";
+import { isMerrillVest, parseMerrillVests } from "./importers/merrill.js";
 
 const ID_HEADER = "Row ID (keep as is)";
 
@@ -551,6 +552,13 @@ function pdfPairs(lines, labelOf) {
 
 export function fromPdfText(text, keys = SHEET_KEYS, { us } = {}) {
   const found = {};
+  // Merrill's vest letter has its own reader; nothing else in it belongs to any other section
+  if (isMerrillVest(text)) {
+    if (!keys.includes("rsuVests")) return found;
+    const { rows, warnings } = parseMerrillVests(text);
+    if (rows.length || warnings.length) found.rsuVests = { key: "rsuVests", sheet: "Merrill vest confirmation", rows, warnings, unknown: [], synced: false, fromPdf: true };
+    return found;
+  }
   // OCR can return a figure and the next column's label as one piece: "250,000.00 Professional Tax"
   text = text.replace(/(\d[\d,]*\.\d{1,2}|\d{1,3}(?:,\d{2,3})+) (?=[A-Za-z(])/g, "$1  ");
   // …and a label glued to its value: "Market Value Per Share $21.50", "Interest Component Rs. 6,12,345.00"
@@ -610,7 +618,9 @@ function merge(base, patch) {
   return out;
 }
 // two rows are the same when every column is; a column an older row doesn't have counts as its usual blank value
-const sig = (o, spec) => spec.cols.map((c) => String(getPath(o, c.key) ?? getPath(spec.blank, c.key) ?? "")).join("|");
+// a vest is the same vest once its exchange rate or shares withheld have been filled in, so those don't count
+const SAME = { rsuVests: ["date", "shares", "fmvUsd"] };
+const sig = (o, spec) => (SAME[spec.key] ? spec.cols.filter((c) => SAME[spec.key].includes(c.key)) : spec.cols).map((c) => String(getPath(o, c.key) ?? getPath(spec.blank, c.key) ?? "")).join("|");
 
 // A sheet that came from this app (has the Row ID column) replaces the list: rows update by id, new rows are added,
 // missing rows are removed. Any other file only adds rows, skipping ones already present.

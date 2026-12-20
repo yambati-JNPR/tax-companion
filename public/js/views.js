@@ -19,6 +19,7 @@ import { readXlsx } from "./importers/xlsx.js";
 import { parseAis, AIS_CATEGORIES } from "./importers/ais.js";
 import { writeXlsx } from "./importers/xlsx-write.js";
 import { SHEET_KEYS, sheetName, toWorkbook, fromWorkbook, fromPdfText, pathOf, isList } from "./sheets.js";
+import { isMerrillBalance, BALANCE_HELP } from "./importers/merrill.js";
 import { parseCsvLine, readCapitalGainsCsv, CSV_COLS } from "./importers/csv.js";
 
 // ---- PDF imports (text extracted on this computer by the local server)
@@ -137,7 +138,7 @@ async function importAny(e, keys, { patchInto } = {}) {
       found = fromPdfText(text, keys);
       kind = "PDF";
       if (!Object.keys(found).length) {
-        toast(text.trim().length < 50
+        toast(isMerrillBalance(text) ? BALANCE_HELP : text.trim().length < 50
           ? `${f.name} has no text layer (a scan or photo), so nothing could be read. Download the statement as a PDF from the website, or type the figures in.`
           : `Nothing in ${f.name} matched ${keys.map(sheetName).join(", ")}. It needs a table with headings like ${keys.filter(isList).length ? "\"Date\", \"Shares\", \"Amount\"" : "\"Interest\", \"PPF\""}, or lines such as "Interest Component  ₹6,12,345". Use Download Excel, fill it in, and upload that instead.`);
         return;
@@ -516,7 +517,7 @@ export function salary() {
     showRsu ? card("RSU vests during the year", h("div", {},
       h("p", { class: "muted" }, "Each vest is taxed as salary at its market value on the vest date, including shares sold to cover tax. Each vest is also a 'lot' you can pick when you sell."),
       h("div", { class: "row", style: "margin-bottom:.8rem" }, uploadInto(["rsuVests"], "⬆ Upload vest confirmations (PDF) or a vest report (Excel)…"),
-        h("span", { class: "muted" }, "From E*Trade, Morgan Stanley, Fidelity, Schwab and similar: release date, shares, price per share and shares withheld are read.")),
+        h("span", { class: "muted" }, "From Merrill, E*Trade, Morgan Stanley, Fidelity, Schwab and similar: release date, shares, price per share and shares withheld are read.")),
       listEditor({
         path: "rsuVests", addLabel: "Add vest", itemTitle: (v) => `${v.date || "Vest"} · ${v.shares || 0} shares · ${inr(rsuPerq(v))}`,
         blank: { date: "", symbol: "", shares: 0, fmvUsd: 0, ttbr: 0, perquisiteInr: 0, sharesWithheld: 0 },
