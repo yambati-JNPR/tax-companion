@@ -96,7 +96,7 @@ export function form16ToEmployer(f, existing = {}) {
     perquisites: otherPerq,
     rsuPerquisite: f.stockPerquisite,
     profitsInLieu: f.profitsInLieu,
-    employerNps: f.employerNps,
+    employerNps: f.employerNps, npsInPay: false, // splitTotal() takes it out of the pay
     professionalTax: f.professionalTax,
     exemptLta: f.exLta,
     exemptOther: f.exSpecial + f.exOther,

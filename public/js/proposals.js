@@ -16,7 +16,7 @@ import { form16ToEmployer, form16Excess } from "./importers/form16.js";
 let seq = 0;
 const cid = () => `c${++seq}`;
 const empty = (v) => v == null || v === "" || v === 0 || v === false;
-const same = (a, b) => (typeof a === "number" || typeof b === "number" ? Math.abs((Number(a) || 0) - (Number(b) || 0)) < 0.005 : String(a ?? "") === String(b ?? ""));
+const same = (a, b) => (typeof a === "boolean" || typeof b === "boolean" ? !!a === !!b : typeof a === "number" || typeof b === "number" ? Math.abs((Number(a) || 0) - (Number(b) || 0)) < 0.005 : String(a ?? "") === String(b ?? ""));
 const labelOf = (key, field) => fieldsOf(key).find((f) => f.key === field) || { label: field, type: "money" };
 
 function setChange(ret, path, value, label, type, src) {
@@ -37,6 +37,40 @@ const filledRate = (pairs) => [...new Map(pairs.map((p) => [p[0], p])).values()]
 function rateNotes(vests) {
   return [...filledRate(vests.filter((v) => v.fx?.ttbr).map((v) => v.fx.ttbr)),
     ...missingRate(vests.filter((v) => v.date && !Number(v.ttbr) && !Number(v.perquisiteInr)).map((v) => v.date), "these vests show as ₹0")];
+}
+
+// An NPS statement. Employer's contributions go to the Salary page (act:124(1), both regimes), own ones to Deductions
+// (act:124(3), old regime). Totals replace what is there, so a newer statement can be uploaded over an older one.
+export function fromNps(p, ret, taxYear) {
+  if (p.tier === 2) return { changes: [], notes: ["This is a Tier II statement. Tier II contributions aren't tax-deductible, so nothing was added. Upload the Tier I statement."] };
+  const y = Number(taxYear.slice(0, 4)), start = `${y}-04-01`, end = `${y + 1}-03-31`, rupee = (v) => `₹${v.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+  const inYear = p.rows.filter((r) => r.date >= start && r.date <= end && r.total > 0), notes = [...p.warnings], changes = [];
+  if (p.rows.length > 0 && !inYear.length) return { changes, notes: [...notes, `No contribution in this statement falls in tax year ${taxYear}. Choose the right year at the top, or download the statement from ${longDay(start)}.`] };
+  if (p.from && p.from > start) notes.push(`The statement starts on ${longDay(p.from)}, so anything paid in before that is missing. Download it from ${longDay(start)}.`);
+  const byEmployer = inYear.filter((r) => r.employer > 0), sum = (l, k) => Math.round(l.reduce((a, r) => a + r[k], 0) * 100) / 100;
+  const emp = sum(byEmployer, "employer"), own = sum(inYear, "own");
+  if (emp) {
+    const src = `${byEmployer.length} contributions by the employer, ${byEmployer[0].date} to ${byEmployer.at(-1).date}`;
+    const list = ret.salary?.employers || [], key = (s) => (s || "").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 7);
+    let i = list.length === 1 ? 0 : list.findIndex((e) => key(e.name) && key(e.name) === key(p.employer));
+    if (i < 0 && list.length) { i = 0; notes.push(`It isn't clear which employer paid this, so it is shown under ${list[0].name || "the first employer"}.`); }
+    if (i < 0) changes.push(addChange("employers", { name: p.employer || "Employer", employerNps: emp }, src));
+    else {
+      const e = list[i], name = e.name || "Employer", c = setChange(ret, `salary.employers.${i}.employerNps`, emp, `${name} – Employer's NPS contribution`, "money", src);
+      if (c) {
+        changes.push(c, { id: cid(), t: "set", path: `salary.employers.${i}.npsInPay`, label: "Is it already inside the pay figures you entered?", type: "bool", value: !!e.npsInPay, old: !!e.npsInPay, src: "Not in the statement: you decide", include: true });
+        notes.push("If this NPS was cut from your salary and the pay you entered is the amount before that cut, it is already inside your pay: answer Yes to that question. With No, it is added to your pay and then deducted, which changes nothing up to the limit.");
+      }
+    }
+    const basic = list.reduce((a, e) => a + (Number(e.basic) || 0) + (Number(e.da) || 0), 0);
+    if (!basic) notes.push("The deduction is limited to 14% of basic pay (10% in the old regime), so enter your basic pay on the Salary page. Without it nothing is deducted.");
+    const monthly = byEmployer.at(-1).employer;
+    if (byEmployer.length < 12 && p.to && p.to < end && byEmployer.every((r) => r.employer === monthly)) notes.push(`This is what has been paid in so far. At ${rupee(monthly)} a month, 12 months would come to ${rupee(monthly * 12)}. Upload a new statement after March to update it.`);
+  }
+  if (own) { const c = setChange(ret, "deductions.s123.npsSelf", own, "Your own NPS contribution (old regime only)", "money", `${inYear.filter((r) => r.own > 0).length} contribution(s) of your own`); if (c) changes.push(c); }
+  if (changes.length) { if (ret.documents?.nps !== "have") changes.push(setChange(ret, "documents.nps", "have", "Documents: NPS statement", "text", "this file")); }
+  else if (inYear.length) notes.push("Your return already has these amounts, so nothing changes.");
+  return { changes, notes };
 }
 
 // A sale from a Merrill trade confirmation. The shares are matched to vests already entered, earliest first (foreign.js).

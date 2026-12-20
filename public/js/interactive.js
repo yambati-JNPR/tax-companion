@@ -63,7 +63,7 @@ const LEVERS = (r) => {
     { k: "rent", label: "Rent per month", max: 150000, step: 500, get: (x) => n(x.salary.rent?.monthlyRent), set: (x, v) => { x.salary.rent = { months: 12, ...(x.salary.rent || {}), monthlyRent: v }; }, cite: "r.279" },
     basic ? { k: "empNps", label: "Employer NPS (% of basic)", max: ACT.salary.employerNpsPct.new / 100, step: 0.5, unit: "%", init: curNpsPct, get: () => curNpsPct, set: (x, v) => {
       const tot = basic; const want = Math.round(tot * v / 100); const e = x.salary.employers[0]; const d = want - x.salary.employers.reduce((a, em) => a + n(em.employerNps), 0);
-      e.employerNps = n(e.employerNps) + d; e.otherAllowances = Math.max(0, n(e.otherAllowances) - d); }, cite: "s.124(1)" } : null,
+      e.employerNps = n(e.employerNps) + d; if (!e.npsInPay) e.otherAllowances = Math.max(0, n(e.otherAllowances) - d); }, cite: "s.124(1)" } : null,
     { k: "extra", label: "Extra income (bonus, interest…)", max: 2000000, step: 10000, get: () => 0, set: (x, v) => { x.otherSources = { ...(x.otherSources || {}), otherIncome: n(x.otherSources?.otherIncome) + v }; }, cite: "s.92" },
   ].filter(Boolean);
 };

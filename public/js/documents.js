@@ -59,7 +59,7 @@ export const DOCS = [
 
   ["Deductions (old regime)", "healthIns", "Health-insurance premium receipts (self, family, parents) with policy period", "s.126 – multi-year policies are spread across the years", "Insurer", "deductions", ["deductions"], "act:126"],
   ["Deductions (old regime)", "s123docs", "PPF, ELSS, life insurance, tuition fees, principal repaid statements", "s.123 – up to ₹1.5 lakh", "Bank / AMC / insurer / school", "deductions", ["deductions", "homeLoan"], "act:123"],
-  ["Deductions (old regime)", "nps", "NPS statement (your own contributions)", "s.124(3) – extra ₹50,000", "CRA (Protean / KFintech)", "deductions", ["deductions"], "act:124"],
+  ["Salary", "nps", "NPS transaction statement, if you have NPS", "Your employer's contributions (both regimes) and your own (old regime)", "NPS site (Protean / KFintech / CAMS)", "salary", ["deductions", "salary"], "act:124"],
   ["Deductions (old regime)", "donations", "Donation receipts (Form No. 10BE)", "s.133 donations", "The charity", "deductions", ["deductions"], "act:133"],
 
   ["Other income and taxes", "interestCerts", "Bank interest certificates (savings and deposits)", "Interest income; bank TDS", "Bank net-banking", "other", ["interest"], "act:92(1)"],

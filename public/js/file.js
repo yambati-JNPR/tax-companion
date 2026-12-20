@@ -3,7 +3,7 @@
 // hands over to the e-filing portal and records the date.
 import { store } from "./store.js";
 import { h, inr, icon, chip, tip, fold, field, grid, card, toast, callout, citeChips, dobError } from "./ui.js";
-import { compareRegimes, regimeInUse } from "./engine/compute.js";
+import { compareRegimes, regimeInUse, npsOnTop } from "./engine/compute.js";
 import { ACT } from "./engine/rates.js";
 import * as V from "./views.js";
 import { situationsCard } from "./documents.js";
@@ -45,7 +45,7 @@ function details(form) {
 
 // ------------------------------------------------------------------ step 2
 function sourceCards(r, st, rows) {
-  const docs = r.documents || {}, issues = rows.filter((x) => x.open).length, pay = sum(r.salary.employers, (e) => num(e.basic) + num(e.da) + num(e.hra) + num(e.lta) + num(e.bonus) + num(e.otherAllowances) + num(e.perquisites) + num(e.rsuPerquisite) + num(e.esppPerquisite) + num(e.leaveEncashment) + num(e.profitsInLieu) + num(e.employerNps));
+  const docs = r.documents || {}, issues = rows.filter((x) => x.open).length, pay = sum(r.salary.employers, (e) => num(e.basic) + num(e.da) + num(e.hra) + num(e.lta) + num(e.bonus) + num(e.otherAllowances) + num(e.perquisites) + num(e.rsuPerquisite) + num(e.esppPerquisite) + num(e.leaveEncashment) + num(e.profitsInLieu) + npsOnTop(e));
   const interest = num(r.otherSources.savingsInterest) + num(r.otherSources.depositInterest) + num(r.otherSources.otherInterest);
   const has130 = docs.form130 === "have", has168 = !!r.ais?.kind, hasInt = docs.interestCerts === "have";
   const one = (title, status, text, foot, act) => h("article", { class: "card pad source" }, h("div", { class: "card-top" }, h("h3", {}, title), status), h("p", { class: "muted" }, text), h("div", { class: "source-foot" }, foot ? h("span", { class: "muted tiny" }, foot) : null, act));

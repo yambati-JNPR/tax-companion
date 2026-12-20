@@ -1,6 +1,7 @@
 // Guided setup: one section at a time. Upload every document for the section (PDF, Excel, CSV, Word, photo or
 // screenshot), check what was read – each figure with the line it came from – fill in what is still missing,
 // then move on. The last step is an overview. After that the normal pages show everything for editing.
+import { npsOnTop } from "./engine/compute.js";
 import { store, getPath, uid } from "./store.js";
 import { h, inr, field, grid, card, callout, toast, regimeTotals, effectiveRegime, isBlank, PAN_RE, removeButton, removeEmpty, isEmptyItem, icon, dobError } from "./ui.js";
 import { changesTable, realChanges, notesOf } from "./review.js";
@@ -13,6 +14,7 @@ import { parseAis } from "./importers/ais.js";
 import { parseRentReceipt, combineRent } from "./importers/rent.js";
 import { fromWorkbook, fromPdfText, SHEET_KEYS, blankOf } from "./sheets.js";
 import { isMerrillBalance, BALANCE_HELP } from "./importers/merrill.js";
+import { isNpsStatement, parseNps } from "./importers/nps.js";
 import { isMerrillTrade, parseMerrillTrade } from "./importers/merrill-sale.js";
 import * as P from "./proposals.js";
 
@@ -25,7 +27,7 @@ const R = () => store.ret;
 const SECTIONS = [
   { id: "questions", title: "A few questions", sub: "Yes/no answers decide which sections and documents you need.", show: () => true },
   { id: "about", title: "About you", sub: "Name, PAN, date of birth, where you live. Last year's filed ITR fills most of it.", keys: [], docs: ["prevReturn", "pan"], show: () => true },
-  { id: "salary", title: "Salary", sub: "Form 16 after the year ends; payslips or the payroll's yearly report during the year.", keys: ["employers"], docs: ["form130", "itcs", "revision", "prevEmployer"], show: (s) => s.salary || s.switchedJob },
+  { id: "salary", title: "Salary", sub: "Form 16 after the year ends; payslips or the payroll's yearly report during the year.", keys: ["employers"], docs: ["form130", "itcs", "nps", "revision", "prevEmployer"], show: (s) => s.salary || s.switchedJob },
   { id: "rsu", title: "RSU and stock awards", sub: "A vest (release) confirmation for each vest, or your stock-plan site's vest report.", keys: ["rsuVests"], docs: ["vestConfirms", "planStatement", "ttbr"], show: (s, r) => s.rsu || r.rsuVests.length },
   { id: "rent", title: "Rent you pay", sub: "Rent receipts or the rent agreement (old regime: HRA or 80GG).", keys: ["rent"], docs: ["rentReceipts"], show: (s, r) => s.rent || num(r.salary.rent?.monthlyRent) },
   { id: "property", title: "House property and home loan", sub: "The lender's interest certificate, sale deed and purchase receipts.", keys: ["houseProperties"], docs: ["loanCert", "saleDeed", "propertyReceipts", "form141", "possession", "rentIncome"], show: (s, r) => s.property || s.homeLoan || s.letOut || s.boughtProperty || r.houseProperties.length },
@@ -89,6 +91,7 @@ async function readFile(file, sec) {
     [/FORM\s*NO\.?\s*(16|130)\b/i.test(text) && /PART\s*B|Details of Salary|Gross Salary/i.test(text), "Form 16", () => P.fromForm16(parseForm16(text), r, store.year)],
     [/INDIAN INCOME TAX RETURN/.test(text), "Filed ITR", () => P.fromItr(parseItr(text), r, store.year)],
     [/Annual Information Statement|Taxpayer Information Summary/i.test(text), "AIS / TIS", () => P.fromAis(parseAis(text), r, store.year)],
+    [isNpsStatement(text), "NPS statement", () => P.fromNps(parseNps(text), r, store.year)],
     [isMerrillTrade(text), "Merrill trade confirmation", () => P.fromMerrillTrade(parseMerrillTrade(text), r)],
     [/earnings/i.test(text) && /deductions/i.test(text) && /pay\s*slip|payslip|salary slip|month of/i.test(text) && !/Tax Projection/i.test(text), "Payslip", () => P.fromPayslip(parsePayslip(text), r, store.year)],
     [/rent receipt|towards (?:the )?(?:house )?rent|received .{0,60}rent/i.test(text) && !/salary|earnings/i.test(text), "Rent receipt", () => {
@@ -275,7 +278,7 @@ const DETAILS = {
     F({ path: `salary.employers.${i}.name`, label: "Employer", type: "text" }), F({ path: `salary.employers.${i}.basic`, label: "Basic pay (year)", help: "Form 16 has no basic-pay figure: then leave this empty and put the whole salary in Other allowances." }),
     F({ path: `salary.employers.${i}.hra`, label: "HRA (year)" }), F({ path: `salary.employers.${i}.bonus`, label: "Bonus and variable pay" }),
     F({ path: `salary.employers.${i}.otherAllowances`, label: "Other allowances" }), F({ path: `salary.employers.${i}.rsuPerquisite`, label: "RSU / ESOP value taxed as salary" }),
-    F({ path: `salary.employers.${i}.employerNps`, label: "Employer's NPS contribution" }), F({ path: `salary.employers.${i}.employerPf`, label: "Employer's PF contribution" }),
+    F({ path: `salary.employers.${i}.employerNps`, label: "Employer's NPS contribution" }), num(e.employerNps) ? F({ path: `salary.employers.${i}.npsInPay`, label: "That NPS is already inside the pay figures here", type: "bool" }) : null, F({ path: `salary.employers.${i}.employerPf`, label: "Employer's PF contribution" }),
     F({ path: `salary.employers.${i}.professionalTax`, label: "Professional tax" }), F({ path: `salary.employers.${i}.tds`, label: "Income tax deducted (TDS)" })))),
     addBtn("salary.employers", "employers", "Add an employer")),
   rsu: (r) => h("div", {}, r.rsuVests.map((v, i) => h("div", { class: "detail-item" }, itemHead(`Vest ${v.date || i + 1} · taxed as salary: ${inr(rsuPerq(v))}`, "rsuVests", "rsuVests", i), grid(
@@ -341,7 +344,7 @@ function overview(r) {
   if ((r.rsuVests.length || situationsOf(r).foreignStocks) && !r.foreignAssets.length) gaps.push(["You hold foreign shares but no foreign assets are listed (Schedule FA)", "other"]);
   if (!r.ais?.kind) gaps.push(["AIS not uploaded: the return hasn't been checked against what was reported about you", "ais"]);
   const lines = [
-    ["Salary", emp.length ? `${emp.length} employer${emp.length > 1 ? "s" : ""} · gross ${inr(emp.reduce((a, e) => a + num(e.basic) + num(e.da) + num(e.hra) + num(e.lta) + num(e.bonus) + num(e.otherAllowances) + num(e.perquisites) + num(e.rsuPerquisite) + num(e.esppPerquisite) + num(e.employerNps), 0))} · TDS ${inr(emp.reduce((a, e) => a + num(e.tds), 0))}` : "None", "salary"],
+    ["Salary", emp.length ? `${emp.length} employer${emp.length > 1 ? "s" : ""} · gross ${inr(emp.reduce((a, e) => a + num(e.basic) + num(e.da) + num(e.hra) + num(e.lta) + num(e.bonus) + num(e.otherAllowances) + num(e.perquisites) + num(e.rsuPerquisite) + num(e.esppPerquisite) + npsOnTop(e), 0))} · TDS ${inr(emp.reduce((a, e) => a + num(e.tds), 0))}` : "None", "salary"],
     ["RSU vests", r.rsuVests.length ? `${r.rsuVests.length} · value ${inr(r.rsuVests.reduce((a, v) => a + rsuPerq(v), 0))}` : "None", "salary"],
     ["House property", r.houseProperties.length ? r.houseProperties.map((p) => `${(p.name || "House").slice(0, 30)} (${p.use}, interest ${inr(p.interest)})`).join(" · ") : "None", "property"],
     ["Capital gains", tx.length ? `${tx.length} sales · sale value ${inr(tx.reduce((a, t) => a + saleInr(t), 0))}${s ? ` · taxable ${inr(s.cg)}` : ""}` : "None", "cg"],

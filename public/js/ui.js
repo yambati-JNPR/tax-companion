@@ -43,6 +43,8 @@ function savesLine(path, val, lim) {
   const eff = effectiveRegime(), other = eff === "new" ? "old" : "new";
   if (s[eff] > 0) return h("div", { class: "saves" }, `Saves ${inr(s[eff])} in tax`, s[other] > 0 && s[other] !== s[eff] ? h("span", { class: "muted" }, ` (${inr(s[other])} in the ${other} regime)`) : null);
   if (s[other] > 0) return h("div", { class: "saves off" }, `No saving in the ${eff} regime you're on. In the ${other} regime it would save ${inr(s[other])}.`);
+  if (path.endsWith(".employerNps") && !getPath(store.ret, path.replace(/employerNps$/, "npsInPay"))) return h("div", { class: "saves off" },
+    s[eff] < 0 ? `Adds ${inr(-s[eff])} in tax: it is added to your pay, and more than the limit (or basic pay is missing) can't be deducted.` : "Added to your pay and then deducted, so it changes no tax.");
   return h("div", { class: "saves off" }, lim?.shared ? "No extra saving: the shared limit is already full." : lim?.cap && Number(val) > lim.cap ? "No extra saving above the limit." : "No tax saving from this amount: there is no tax left for it to reduce.");
 }
 

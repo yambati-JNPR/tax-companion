@@ -268,7 +268,7 @@ function computeP(input, regime, opts = {}) {
   const emps = input.salary?.employers || [];
   let salaryGross = 0, basicDa = 0, hraReceived = 0, ptax = 0, employerNps = 0, employerRetire = 0, retirementExempt = 0;
   for (const e of emps) {
-    salaryGross += add(["basic", "da", "hra", "lta", "bonus", "otherAllowances", "perquisites", "rsuPerquisite", "esppPerquisite", "employerNps", "leaveEncashment", "profitsInLieu"], (k) => n(e[k]));
+    salaryGross += add(["basic", "da", "hra", "lta", "bonus", "otherAllowances", "perquisites", "rsuPerquisite", "esppPerquisite", "leaveEncashment", "profitsInLieu"], (k) => n(e[k])) + (e.npsInPay ? 0 : n(e.employerNps)); // act:16(k): counted as salary once
     basicDa += n(e.basic) + n(e.da); hraReceived += n(e.hra);
     ptax += n(e.professionalTax); employerNps += n(e.employerNps); retirementExempt += n(e.exemptRetirement);
     employerRetire += n(e.employerPf) + n(e.employerNps) + n(e.employerSuperannuation);
@@ -727,3 +727,6 @@ export function regimeInUse(input, c = compareRegimes(input)) {
   const want = input.filing?.regime;
   return want === "new" || (want === "old" && c.oldAvailable) ? want : c.better;
 }
+
+// Employer NPS to add on top of the other pay figures: nothing when the person said those already include it.
+export const npsOnTop = (e) => (e?.npsInPay ? 0 : Number(e?.employerNps) || 0);

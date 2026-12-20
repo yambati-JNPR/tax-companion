@@ -8,7 +8,7 @@ import { checkReturn, readReturnFile, isEncrypted, decryptReturn, encryptReturn 
 import { parseAmount } from "./engine/money.js";
 import { forFiling } from "./calendar.js";
 import { returnForm } from "./form.js";
-import { compareRegimes, regimeInUse, compute, computeCgTxn, inScope, exemptionLimits, dueDate, taxYearBounds, parseDate, ageCategory } from "./engine/compute.js";
+import { compareRegimes, regimeInUse, compute, computeCgTxn, inScope, exemptionLimits, dueDate, taxYearBounds, parseDate, ageCategory, npsOnTop } from "./engine/compute.js";
 import { ACT, FINANCE_DEFAULTS, CII_DEFAULTS, SUPPORTED_YEARS, normaliseFinance } from "./engine/rates.js";
 import { TOPICS, CONCORDANCE } from "./explain.js";
 import { sampleReturn } from "./sample.js";
@@ -21,6 +21,7 @@ import { writeXlsx } from "./importers/xlsx-write.js";
 import { SHEET_KEYS, sheetName, toWorkbook, fromWorkbook, fromPdfText, pathOf, isList } from "./sheets.js";
 import { isMerrillBalance, BALANCE_HELP } from "./importers/merrill.js";
 import { isMerrillTrade, parseMerrillTrade } from "./importers/merrill-sale.js";
+import { isNpsStatement, parseNps } from "./importers/nps.js";
 import { cardUrl, monthBefore, monthEnd, sharesLeft } from "./foreign.js";
 import { parseCsvLine, readCapitalGainsCsv, CSV_COLS } from "./importers/csv.js";
 
@@ -92,6 +93,7 @@ const READERS = {
   form16: { kind: "Form 16 / Form No. 130", test: (t) => /FORM\s*NO\.?\s*(16|130)\b/i.test(t) && /PART\s*B|Details of Salary|Gross Salary/i.test(t), read: (t) => P.fromForm16(parseForm16(t), R(), store.year) },
   itr: { kind: "Filed ITR", test: (t) => /INDIAN INCOME TAX RETURN/.test(t), read: (t) => P.fromItr(parseItr(t), R(), store.year) },
   ais: { kind: "AIS / TIS", test: (t) => /Annual Information Statement|Taxpayer Information Summary/i.test(t), read: (t) => P.fromAis(parseAis(t), R(), store.year) },
+  nps: { kind: "NPS statement", test: isNpsStatement, read: (t) => P.fromNps(parseNps(t), R(), store.year) },
   merrillTrade: { kind: "Merrill trade confirmation", test: isMerrillTrade, read: (t) => P.fromMerrillTrade(parseMerrillTrade(t), R()) },
   payslip: { kind: "Payslip", test: (t) => /earnings/i.test(t) && /deductions/i.test(t) && /pay\s*slip|payslip|salary slip|month of/i.test(t) && !/Tax Projection/i.test(t), read: (t) => P.fromPayslip(parsePayslip(t), R(), store.year) },
 };
@@ -220,7 +222,7 @@ const sumBy = (arr, f) => (arr || []).reduce((a, x) => a + (Number(f(x)) || 0), 
 const SALE_TYPES = ["listedEquity", "equityMF", "debtMF", "otherMF", "listedBond"];
 // What the return has for each AIS category, and where to fix it.
 const AIS_OURS = {
-  salary: [(r) => sumBy(r.salary.employers, (e) => num(e.basic) + num(e.da) + num(e.hra) + num(e.lta) + num(e.bonus) + num(e.otherAllowances) + num(e.perquisites) + num(e.rsuPerquisite) + num(e.esppPerquisite) + num(e.leaveEncashment) + num(e.profitsInLieu) + num(e.employerNps)), "salary",
+  salary: [(r) => sumBy(r.salary.employers, (e) => num(e.basic) + num(e.da) + num(e.hra) + num(e.lta) + num(e.bonus) + num(e.otherAllowances) + num(e.perquisites) + num(e.rsuPerquisite) + num(e.esppPerquisite) + num(e.leaveEncashment) + num(e.profitsInLieu) + npsOnTop(e)), "salary",
     "AIS shows gross salary as your employer reported it. A difference of exempt allowances (HRA, LTA) is normal; a whole missing employer is not."],
   interest: [(r) => num(r.otherSources.savingsInterest) + num(r.otherSources.depositInterest) + num(r.otherSources.otherInterest), "other", "Banks report savings and FD interest. Include interest on all accounts, including joint ones where you are first holder."],
   dividends: [(r) => num(r.otherSources.dividendsIndia), "other", ""],
@@ -483,7 +485,7 @@ export function salary() {
     card("Employers", listEditor({
       path: "salary.employers", title: "Employer", addLabel: "Add employer", itemTitle: (e) => e.name || "Employer",
       empty: "No employer yet. Add one for each employer you worked for during the year, or upload Form 16.",
-      blank: { name: "", basic: 0, da: 0, hra: 0, lta: 0, bonus: 0, otherAllowances: 0, perquisites: 0, rsuPerquisite: 0, esppPerquisite: 0, employerPf: 0, employerNps: 0, employerSuperannuation: 0, professionalTax: 0, tds: 0, exemptLta: 0, exemptOther: 0, exemptRetirement: 0 },
+      blank: { name: "", basic: 0, da: 0, hra: 0, lta: 0, bonus: 0, otherAllowances: 0, perquisites: 0, rsuPerquisite: 0, esppPerquisite: 0, employerPf: 0, employerNps: 0, npsInPay: false, employerSuperannuation: 0, professionalTax: 0, tds: 0, exemptLta: 0, exemptOther: 0, exemptRetirement: 0 },
       render: (p, e) => h("div", {},
         grid(field({ path: `${p}.name`, label: "Employer", type: "text", required: true }),
           field({ path: `${p}.tan`, label: "Employer's TAN", type: "text", help: "On Form 16, Part A." })),
@@ -502,7 +504,8 @@ export function salary() {
           field({ path: `${p}.profitsInLieu`, label: "Joining or severance payments", cite: "act:18" }),
           field({ path: `${p}.employerNps`, label: "Employer's NPS contribution (80CCD(2))", cite: "act:16(k); act:124(1)", saves: true,
             limit: { tag: `Deductible up to ${(govt ? NPS.govt : NPS.old) / 100}% (old) / ${NPS.new / 100}% (new) of basic + DA` },
-            help: num(e.basic) + num(e.da) ? `Counts in both regimes: up to ${inr(ofRate(num(e.basic) + num(e.da), NPS.new))} in the new, ${inr(ofRate(num(e.basic) + num(e.da), govt ? NPS.govt : NPS.old))} in the old.` : "Counts in both regimes. Enter basic pay to see your limit." })),
+            help: num(e.basic) + num(e.da) ? `Counts in both regimes: up to ${inr(ofRate(num(e.basic) + num(e.da), NPS.new))} in the new, ${inr(ofRate(num(e.basic) + num(e.da), govt ? NPS.govt : NPS.old))} in the old.` : "Counts in both regimes. Enter basic pay to see your limit." }),
+          num(e.employerNps) ? field({ path: `${p}.npsInPay`, label: "This NPS amount is already inside the pay figures above", type: "bool", cite: "act:16(k)", help: e.npsInPay ? "Not added to your pay again, only deducted." : "Tick if it was cut from your salary and the figures above are before that cut. Otherwise it is added to your pay and then deducted." }) : null),
         h("h4", {}, "Retirement and tax"),
         grid(
           field({ path: `${p}.employerPf`, label: "Employer's PF contribution", limit: { tag: "₹7.5 L tax-free (with NPS + superannuation)" }, help: "Only the total of PF, NPS and superannuation above ₹7.5 lakh is taxed.", cite: "act:17(1)(h)" }),
@@ -515,6 +518,11 @@ export function salary() {
           field({ path: `${p}.exemptOther`, label: "Other tax-free allowances", cite: "rules:280", oldOnly: true, saves: true, help: "e.g. children's education allowance." }),
           field({ path: `${p}.exemptRetirement`, label: "Gratuity, commuted pension and leave encashment exempt", cite: "act:19(1) Table Sl. 3", saves: true, help: "On Form 16, Part B. Counts in both regimes. The payment itself must be in the pay above." }))),
     })),
+    card("NPS through your employer", h("div", {},
+      h("p", { class: "muted" }, "Use this if your payslip or tax computation doesn't show it. The statement lists every contribution, and whose it was: your employer's counts in both regimes, your own only in the old one."),
+      h("div", { class: "row" }, uploadInto(["employers"], "⬆ Upload NPS statement (PDF)…"),
+        h("span", { class: "muted" }, "The transaction statement from the NPS site (Protean, KFintech or CAMS). Upload a newer one any time: it updates the total."))),
+      { cite: "act:124(1),(2)" }),
     retirementMeter(r),
     showRent ? rentCard(r) : null,
     showRsu ? card("RSU vests during the year", h("div", {},
@@ -1005,7 +1013,7 @@ export function worksheet() {
     card("Regime declaration", tbl([["Tax regime", regime === "new" ? "New regime – section 202(1) (default)" : "Old regime – option exercised under section 202(4)(b)", "act:202"]])),
     card("Schedule – Salary", [emps.length ? emps.map((e) => tbl([
       [h("strong", {}, e.name || "Employer"), e.tan || ""],
-      ["Salary as per s.16 (basic, DA, allowances, bonus)", (+e.basic || 0) + (+e.da || 0) + (+e.hra || 0) + (+e.lta || 0) + (+e.bonus || 0) + (+e.otherAllowances || 0) + (+e.leaveEncashment || 0) + (+e.employerNps || 0), "act:16"],
+      ["Salary as per s.16 (basic, DA, allowances, bonus)", (+e.basic || 0) + (+e.da || 0) + (+e.hra || 0) + (+e.lta || 0) + (+e.bonus || 0) + (+e.otherAllowances || 0) + (+e.leaveEncashment || 0) + npsOnTop(e), "act:16"],
       ["Value of perquisites incl. RSU/ESPP", (+e.perquisites || 0) + (+e.rsuPerquisite || 0) + (+e.esppPerquisite || 0), "act:17"],
       ["Profits in lieu of salary", +e.profitsInLieu || 0, "act:18"],
       +e.exemptRetirement ? ["Gratuity, commuted pension and leave encashment exempt", +e.exemptRetirement, "act:19(1) Table Sl. 3"] : null,

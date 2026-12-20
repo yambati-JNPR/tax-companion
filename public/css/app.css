@@ -52,9 +52,11 @@ h1 { font-size: 1.95rem; letter-spacing: -.025em; } h2 { font-size: 1.35rem; } h
   width: 100%; padding: .55rem .7rem; border: 1px solid var(--field-line); border-radius: var(--radius-sm); font: inherit; background: var(--field); color: var(--ink); transition: border-color .15s, box-shadow .15s; }
 .field input:hover, .field select:hover { border-color: #94a3b8; }
 .field input:focus, .field select:focus, .search input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
-.field-bool { display: flex; flex-direction: row-reverse; justify-content: flex-end; align-items: flex-start; gap: .5rem; }
+.field-bool { display: grid; grid-template-columns: auto 1fr; justify-items: start; align-content: start; column-gap: .5rem; }
+.field-bool > * { grid-column: 2; }
 .field-bool label { font-weight: 450; }
-.field-bool input { margin-top: .25rem; }
+.field-bool input { margin-top: .25rem; grid-column: 1; grid-row: 1; }
+.field-bool label { grid-row: 1; }
 .money { position: relative; display: flex; align-items: center; }
 .money .rupee { position: absolute; left: .6rem; color: var(--muted); }
 .money input { padding-left: 1.5rem !important; }

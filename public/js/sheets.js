@@ -18,7 +18,7 @@ const ID_HEADER = "Row ID (keep as is)";
 const LISTS = [
   {
     key: "employers", path: "salary.employers", name: "Salary", aliases: ["salary", "employers", "employer", "form 16", "salary details"], need: ["basic", "tds", "name", "bonus"],
-    blank: { name: "", basic: 0, da: 0, hra: 0, lta: 0, bonus: 0, otherAllowances: 0, perquisites: 0, rsuPerquisite: 0, esppPerquisite: 0, employerPf: 0, employerNps: 0, employerSuperannuation: 0, professionalTax: 0, tds: 0, exemptLta: 0, exemptOther: 0, exemptRetirement: 0 },
+    blank: { name: "", basic: 0, da: 0, hra: 0, lta: 0, bonus: 0, otherAllowances: 0, perquisites: 0, rsuPerquisite: 0, esppPerquisite: 0, employerPf: 0, employerNps: 0, npsInPay: false, employerSuperannuation: 0, professionalTax: 0, tds: 0, exemptLta: 0, exemptOther: 0, exemptRetirement: 0 },
     cols: [
       { key: "name", header: "Employer", type: "text", aliases: ["employer name", "company", "name of employer"] },
       { key: "tan", header: "Employer TAN", type: "text", aliases: ["tan", "tan of employer"] },
@@ -34,6 +34,7 @@ const LISTS = [
       { key: "leaveEncashment", header: "Leave encashment (taxable)", type: "money", aliases: ["leave encashment"] },
       { key: "profitsInLieu", header: "Profits in lieu of salary", type: "money", aliases: ["profits in lieu of salary", "joining bonus", "severance"] },
       { key: "employerNps", header: "Employer NPS contribution", type: "money", aliases: ["employer nps", "nps employer contribution", "nps amount", "80ccd 2"] },
+      { key: "npsInPay", header: "Employer NPS already inside the pay figures (yes/no)", type: "bool", aliases: [] },
       { key: "employerPf", header: "Employer PF contribution", type: "money", aliases: ["employer pf", "employer provident fund", "pf employer contribution"] },
       { key: "employerSuperannuation", header: "Employer superannuation", type: "money", aliases: ["superannuation"] },
       { key: "professionalTax", header: "Professional tax", type: "money", aliases: ["prof tax", "pt", "tax on employment"] },

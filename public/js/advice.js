@@ -61,7 +61,7 @@ export function levers(r, c) {
     const curNps = r.salary.employers.reduce((a, e) => a + n(e.employerNps), 0);
     const npsPct = ACT.salary.employerNpsPct;
     const target = Math.round(basic * npsPct.new / 10000);
-    if (target > curNps) add({ ...tryChange(r, c, (x) => { const e = x.salary.employers[0]; const d = target - curNps; e.employerNps = n(e.employerNps) + d; e.otherAllowances = Math.max(0, n(e.otherAllowances) - d); }),
+    if (target > curNps) add({ ...tryChange(r, c, (x) => { const e = x.salary.employers[0]; const d = target - curNps; e.employerNps = n(e.employerNps) + d; if (!e.npsInPay) e.otherAllowances = Math.max(0, n(e.otherAllowances) - d); }),
       title: `Ask your employer to route ₹${(target - curNps).toLocaleString("en-IN")} more of your pay into NPS`, by: "Next payroll window (usually start of the year)",
       how: `Same cost to the company: part of the special allowance becomes employer NPS. Deductible up to ${npsPct.new / 100}% of basic in the new regime and ${npsPct.old / 100}% in the old (today ${inr(curNps)}). Employer PF + NPS + superannuation over ₹7.5 lakh a year becomes taxable.`, cite: "act:124(1),(2); act:17(1)(h)" });
   }
