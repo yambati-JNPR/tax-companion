@@ -1,6 +1,7 @@
 // App state: people → one return per tax year each, kept in this browser's localStorage only.
 import { TAX_YEAR } from "./engine/rates.js";
 import { diffReturn, appendHistory } from "./audit.js";
+import { fillForeign } from "./foreign.js";
 
 const KEY = "itr-companion:v1";
 const listeners = new Set();
@@ -130,7 +131,8 @@ export const store = {
   get saveError() { return saveError; },
   get history() { return readHistory(historyKey()); },
   // source: what made the change, for the history ("Edited by hand", or the name of the imported file)
-  update(fn, source = "Edited by hand") { return edit(source, (p) => fn(p.returns[p.active])); },
+  // SBI rates and the cost of sold vest shares are filled in along with every change (foreign.js)
+  update(fn, source = "Edited by hand") { return edit(source, (p) => { const out = fn(p.returns[p.active]); fillForeign(p.returns[p.active]); return out; }); },
   refresh() { changed(); }, // draw the page again; nothing is changed
   setYear(ty) {
     sync();

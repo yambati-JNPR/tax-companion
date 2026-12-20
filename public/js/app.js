@@ -10,6 +10,7 @@ import { SUPPORTED_YEARS, TAX_YEAR } from "./engine/rates.js";
 import { guide } from "./guide.js";
 import { home, hasFigures } from "./home.js";
 import { file } from "./file.js";
+import { startRates } from "./rates-sync.js";
 import { today, previewDate, yearStatus, dayMonthYear } from "./calendar.js";
 
 // The three places everything starts from, then every single page under "More".
@@ -229,3 +230,4 @@ document.addEventListener("visibilitychange", newDay);
 setInterval(newDay, 60000);
 
 render(true);
+startRates();

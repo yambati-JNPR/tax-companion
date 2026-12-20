@@ -5,7 +5,7 @@ import { store, getPath, uid } from "./store.js";
 import { h, inr, field, grid, card, callout, toast, regimeTotals, effectiveRegime, isBlank, PAN_RE, removeButton, removeEmpty, isEmptyItem, icon, dobError } from "./ui.js";
 import { changesTable, realChanges, notesOf } from "./review.js";
 import { DOCS, situationsOf } from "./documents.js";
-import { extractText, csvBook, aisCheck, start, UPLOAD_ACCEPT, rsuPerq } from "./views.js";
+import { extractText, csvBook, aisCheck, start, UPLOAD_ACCEPT, rsuPerq, rateHelp } from "./views.js";
 import { readXlsx } from "./importers/xlsx.js";
 import { importZerodhaTaxPnl } from "./importers/zerodha.js";
 import { parseForm16, parseItr, parsePayslip } from "./importers/form16.js";
@@ -13,6 +13,7 @@ import { parseAis } from "./importers/ais.js";
 import { parseRentReceipt, combineRent } from "./importers/rent.js";
 import { fromWorkbook, fromPdfText, SHEET_KEYS, blankOf } from "./sheets.js";
 import { isMerrillBalance, BALANCE_HELP } from "./importers/merrill.js";
+import { isMerrillTrade, parseMerrillTrade } from "./importers/merrill-sale.js";
 import * as P from "./proposals.js";
 
 const num = (v) => Number(v) || 0;
@@ -88,6 +89,7 @@ async function readFile(file, sec) {
     [/FORM\s*NO\.?\s*(16|130)\b/i.test(text) && /PART\s*B|Details of Salary|Gross Salary/i.test(text), "Form 16", () => P.fromForm16(parseForm16(text), r, store.year)],
     [/INDIAN INCOME TAX RETURN/.test(text), "Filed ITR", () => P.fromItr(parseItr(text), r, store.year)],
     [/Annual Information Statement|Taxpayer Information Summary/i.test(text), "AIS / TIS", () => P.fromAis(parseAis(text), r, store.year)],
+    [isMerrillTrade(text), "Merrill trade confirmation", () => P.fromMerrillTrade(parseMerrillTrade(text), r)],
     [/earnings/i.test(text) && /deductions/i.test(text) && /pay\s*slip|payslip|salary slip|month of/i.test(text) && !/Tax Projection/i.test(text), "Payslip", () => P.fromPayslip(parsePayslip(text), r, store.year)],
     [/rent receipt|towards (?:the )?(?:house )?rent|received .{0,60}rent/i.test(text) && !/salary|earnings/i.test(text), "Rent receipt", () => {
       const list = [...(rentReceipts.get(pkey(sec.id)) || []), parseRentReceipt(text)];
@@ -255,6 +257,7 @@ export function missingIn(secId, r = R()) {
 const reqPaths = (secId) => new Map((REQUIRED[secId]?.(R()) || []).map(([p, , , c]) => [p, c || true]));
 let curSec = "";
 // a field, marked * when this section requires it
+const saleInr = (t) => num(t.sale) || num(t.saleFx) * num(t.saleRate);
 const F = (o) => { const rq = reqPaths(curSec).get(o.path); return field(rq ? { ...o, required: rq } : o); };
 
 // ------------------------------------------------------------------ "details still needed" forms
@@ -278,7 +281,7 @@ const DETAILS = {
   rsu: (r) => h("div", {}, r.rsuVests.map((v, i) => h("div", { class: "detail-item" }, itemHead(`Vest ${v.date || i + 1} · taxed as salary: ${inr(rsuPerq(v))}`, "rsuVests", "rsuVests", i), grid(
     F({ path: `rsuVests.${i}.date`, label: "Vest date", type: "date" }), F({ path: `rsuVests.${i}.shares`, label: "Shares vested", type: "number" }),
     F({ path: `rsuVests.${i}.fmvUsd`, label: "Price per share (USD)", type: "number" }),
-    F({ path: `rsuVests.${i}.ttbr`, label: "SBI TT buying rate (₹/USD)", type: "number", help: "Not on vest documents: SBI's rate on the last day of the month before the vest." }),
+    F({ path: `rsuVests.${i}.ttbr`, label: "SBI TT buying rate (₹/USD)", type: "number", help: rateHelp(v, "ttbr", v.date) }),
     F({ path: `rsuVests.${i}.sharesWithheld`, label: "Shares withheld for tax", type: "number" })))),
     addBtn("rsuVests", "rsuVests", "Add a vest")),
   rent: () => grid(F({ path: "salary.rent.monthlyRent", label: "Monthly rent" }), F({ path: "salary.rent.months", label: "Months rented", type: "number" }),
@@ -294,7 +297,7 @@ const DETAILS = {
     addBtn("houseProperties", "houseProperties", "Add a house")),
   cg: (r) => {
     const tx = r.capitalGains.transactions;
-    return h("div", {}, h("p", {}, tx.length ? `${tx.length} sale${tx.length > 1 ? "s" : ""} entered, total sale value ${inr(tx.reduce((a, t) => a + num(t.sale), 0))}. Edit single rows later on the Capital gains page.` : "No sales yet. Upload your broker's statement above."),
+    return h("div", {}, h("p", {}, tx.length ? `${tx.length} sale${tx.length > 1 ? "s" : ""} entered, total sale value ${inr(tx.reduce((a, t) => a + saleInr(t), 0))}. Edit single rows later on the Capital gains page.` : "No sales yet. Upload your broker's statement above."),
       grid(F({ path: "capitalGains.broughtForward.stcl", label: "Short-term loss from earlier years" }), F({ path: "capitalGains.broughtForward.ltcl", label: "Long-term loss from earlier years" }),
         F({ path: "capitalGains.broughtForward.hpLoss", label: "House-property loss from earlier years" })));
   },
@@ -341,7 +344,7 @@ function overview(r) {
     ["Salary", emp.length ? `${emp.length} employer${emp.length > 1 ? "s" : ""} · gross ${inr(emp.reduce((a, e) => a + num(e.basic) + num(e.da) + num(e.hra) + num(e.lta) + num(e.bonus) + num(e.otherAllowances) + num(e.perquisites) + num(e.rsuPerquisite) + num(e.esppPerquisite) + num(e.employerNps), 0))} · TDS ${inr(emp.reduce((a, e) => a + num(e.tds), 0))}` : "None", "salary"],
     ["RSU vests", r.rsuVests.length ? `${r.rsuVests.length} · value ${inr(r.rsuVests.reduce((a, v) => a + rsuPerq(v), 0))}` : "None", "salary"],
     ["House property", r.houseProperties.length ? r.houseProperties.map((p) => `${(p.name || "House").slice(0, 30)} (${p.use}, interest ${inr(p.interest)})`).join(" · ") : "None", "property"],
-    ["Capital gains", tx.length ? `${tx.length} sales · sale value ${inr(tx.reduce((a, t) => a + num(t.sale), 0))}${s ? ` · taxable ${inr(s.cg)}` : ""}` : "None", "cg"],
+    ["Capital gains", tx.length ? `${tx.length} sales · sale value ${inr(tx.reduce((a, t) => a + saleInr(t), 0))}${s ? ` · taxable ${inr(s.cg)}` : ""}` : "None", "cg"],
     ["Interest and dividends", inr(num(r.otherSources.savingsInterest) + num(r.otherSources.depositInterest) + num(r.otherSources.otherInterest) + num(r.otherSources.dividendsIndia)), "other"],
     ["Foreign", `${r.foreignIncome.length} income item(s) · ${r.foreignAssets.length} asset(s)`, "other"],
     ["Deductions", s ? `${inr(c.old.summary.deductions)} in the old regime · ${inr(c.new.summary.deductions)} in the new` : "—", "deductions"],

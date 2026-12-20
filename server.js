@@ -1,6 +1,8 @@
 // Local-only server: binds to 127.0.0.1, serves ./public and the original PDFs named in config.json.
 // No data is ever sent anywhere; your return data stays in the browser's localStorage and in files you export.
+// The one thing it downloads is a public list of SBI dollar rates (RATES_URL), and only when a month is missing here.
 import http from "node:http";
+import https from "node:https";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -75,6 +77,10 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
+  if (p === "/api/sbi-usd") {
+    if (req.method !== "GET" || req.headers["x-itr-companion"] !== "1") { res.writeHead(403); res.end(); return; }
+    return sbiRates((status, text) => { res.writeHead(status, { ...SAFE, "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" }); res.end(text); });
+  }
   if (p === "/api/config") {
     diskState((disk) => {
       res.writeHead(200, { ...SAFE, "Content-Type": "application/json", "Cache-Control": "no-store" });
@@ -86,6 +92,23 @@ const server = http.createServer((req, res) => {
   if (!file.startsWith(pub + path.sep)) { res.writeHead(403); res.end(); return; }
   sendFile(req, res, file);
 });
+
+// SBI's daily dollar rates since 2020, as published in a public archive. The request is the same for everyone: it carries
+// no figures, dates or names, and the address can't be changed by a page. Redirects are refused.
+const RATES_URL = "https://raw.githubusercontent.com/sahilgupta/sbi-fx-ratekeeper/main/csv_files/SBI_REFERENCE_RATES_USD.csv";
+function sbiRates(done) {
+  let over = false;
+  const finish = (status, text) => { if (!over) { over = true; done(status, text); } };
+  const rq = https.get(RATES_URL, { headers: { "User-Agent": "itr-companion" }, timeout: 15000 }, (r) => {
+    if (r.statusCode !== 200) { r.resume(); return finish(502, "The SBI rate list is not available right now."); }
+    const parts = []; let size = 0;
+    r.on("data", (c) => { size += c.length; if (size > 5 * 1024 * 1024) { rq.destroy(); finish(502, "The SBI rate list is larger than expected."); } else parts.push(c); });
+    r.on("end", () => finish(200, Buffer.concat(parts).toString("utf8")));
+    r.on("error", () => finish(502, "The SBI rate list could not be downloaded."));
+  });
+  rq.on("timeout", () => { rq.destroy(); finish(504, "The SBI rate list took too long to download."); });
+  rq.on("error", () => finish(502, "The SBI rate list could not be downloaded. Check your internet connection."));
+}
 
 // Is the disk encrypted? macOS only: "on" | "off" | "unknown". Settings shows it, because the browser keeps returns as plain text.
 function diskState(cb) {

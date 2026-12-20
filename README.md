@@ -60,7 +60,8 @@ A coverage check during development matched source and parsed word counts to wit
 - Individuals only (no business/profession income, firms, companies, trusts).
 - Rates are for tax year 2026-27. To add a later year, add its entry to `RATES` from that year's Act and Finance Act, with tests.
 - Rupee limits in s.82, 85 and 86 are counted over all sales of the year; the other conditions of those sections are for you to check.
-- SBI TT buying rates (rule 206) must be entered per transaction – check them against SBI's published card rates.
+- SBI TT buying rates (rule 206) for dollar shares are filled in from `public/data/sbi-usd.json` (month-end cards since 2020, from the MIT-licensed archive https://github.com/sahilgupta/sbi-fx-ratekeeper). A finished month that isn't in it is downloaded by `server.js`; that request carries none of your data. A typed rate always wins. The archive has gaps, so check the linked SBI card before filing.
+- Sold vest shares are matched to the earliest vest first. Change the vest on the Capital gains page if your broker's gain/loss report says otherwise.
 - The printed ITR forms are not in the books: rule 164 says who uses which form, and the worksheet groups figures the way past forms did.
 - Not professional advice. Review with a chartered accountant before filing.
 
@@ -133,4 +134,4 @@ New returns open on **Guided setup**. It goes one section at a time (only the se
 4. **Overview**: both regimes' tax, anything still missing, and a link to edit each part.
 
 After that, every page is in the menu as before, and every field can still be changed.
-Nothing leaves the computer: files are converted to text by `server.js` on 127.0.0.1 and deleted straight away.
+None of your data leaves the computer: files are converted to text by `server.js` on 127.0.0.1 and deleted straight away.

@@ -32,7 +32,7 @@ export function diffReturn(before, after) {
       return;
     }
     if (isObj(a) && isObj(b)) {
-      for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) if (path || !SKIP.has(k)) walk(a[k], b[k], path ? `${path}.${k}` : k, k);
+      for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) if (k !== "fx" && (path || !SKIP.has(k))) walk(a[k], b[k], path ? `${path}.${k}` : k, k);
       return;
     }
     const x = show(a, key), y = show(b, key);

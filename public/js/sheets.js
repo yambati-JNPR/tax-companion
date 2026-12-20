@@ -108,6 +108,8 @@ const LISTS = [
       { key: "exemption.section", header: "Exemption section (82 / 85 / 86)", type: "enum", options: [["", "None"], ["82", "82"], ["85", "85"], ["86", "86"]], aliases: ["exemption section"] },
       { key: "exemption.amount", header: "Exempt amount", type: "money", aliases: ["exemption", "exempt amount"] },
       { key: "isin", header: "ISIN", type: "text", aliases: [] },
+      { key: "qty", header: "Shares sold (foreign shares)", type: "number", aliases: [] },
+      { key: "expensesFx", header: "Transfer expenses (USD)", type: "number", aliases: ["expenses usd"] },
     ],
   },
   {

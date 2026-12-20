@@ -20,6 +20,8 @@ import { parseAis, AIS_CATEGORIES } from "./importers/ais.js";
 import { writeXlsx } from "./importers/xlsx-write.js";
 import { SHEET_KEYS, sheetName, toWorkbook, fromWorkbook, fromPdfText, pathOf, isList } from "./sheets.js";
 import { isMerrillBalance, BALANCE_HELP } from "./importers/merrill.js";
+import { isMerrillTrade, parseMerrillTrade } from "./importers/merrill-sale.js";
+import { cardUrl, monthBefore, monthEnd, sharesLeft } from "./foreign.js";
 import { parseCsvLine, readCapitalGainsCsv, CSV_COLS } from "./importers/csv.js";
 
 // ---- PDF imports (text extracted on this computer by the local server)
@@ -90,6 +92,7 @@ const READERS = {
   form16: { kind: "Form 16 / Form No. 130", test: (t) => /FORM\s*NO\.?\s*(16|130)\b/i.test(t) && /PART\s*B|Details of Salary|Gross Salary/i.test(t), read: (t) => P.fromForm16(parseForm16(t), R(), store.year) },
   itr: { kind: "Filed ITR", test: (t) => /INDIAN INCOME TAX RETURN/.test(t), read: (t) => P.fromItr(parseItr(t), R(), store.year) },
   ais: { kind: "AIS / TIS", test: (t) => /Annual Information Statement|Taxpayer Information Summary/i.test(t), read: (t) => P.fromAis(parseAis(t), R(), store.year) },
+  merrillTrade: { kind: "Merrill trade confirmation", test: isMerrillTrade, read: (t) => P.fromMerrillTrade(parseMerrillTrade(t), R()) },
   payslip: { kind: "Payslip", test: (t) => /earnings/i.test(t) && /deductions/i.test(t) && /pay\s*slip|payslip|salary slip|month of/i.test(t) && !/Tax Projection/i.test(t), read: (t) => P.fromPayslip(parsePayslip(t), R(), store.year) },
 };
 async function runReader(id, text, file) {
@@ -515,18 +518,18 @@ export function salary() {
     retirementMeter(r),
     showRent ? rentCard(r) : null,
     showRsu ? card("RSU vests during the year", h("div", {},
-      h("p", { class: "muted" }, "Each vest is taxed as salary at its market value on the vest date, including shares sold to cover tax. Each vest is also a 'lot' you can pick when you sell."),
+      h("p", { class: "muted" }, "Each vest is taxed as salary at its market value on the vest date, including shares sold to cover tax. This is so even for shares you keep. If you sell some later, that sale goes under Capital gains, where only the rise since the vest is taxed."),
       h("div", { class: "row", style: "margin-bottom:.8rem" }, uploadInto(["rsuVests"], "⬆ Upload vest confirmations (PDF) or a vest report (Excel)…"),
         h("span", { class: "muted" }, "From Merrill, E*Trade, Morgan Stanley, Fidelity, Schwab and similar: release date, shares, price per share and shares withheld are read.")),
       listEditor({
         path: "rsuVests", addLabel: "Add vest", itemTitle: (v) => `${v.date || "Vest"} · ${v.shares || 0} shares · ${inr(rsuPerq(v))}`,
         blank: { date: "", symbol: "", shares: 0, fmvUsd: 0, ttbr: 0, perquisiteInr: 0, sharesWithheld: 0 },
-        render: (p) => grid(
+        render: (p, v) => grid(
           field({ path: `${p}.date`, label: "Vest date", type: "date", required: true }),
           field({ path: `${p}.symbol`, label: "Stock symbol", type: "text" }),
           field({ path: `${p}.shares`, label: "Shares vested (before tax)", type: "number", required: true }),
           field({ path: `${p}.fmvUsd`, label: "Price per share on vest date (USD)", type: "number", cite: "rules:15(6)", required: true }),
-          field({ path: `${p}.ttbr`, label: "SBI TT buying rate (₹ per USD)", type: "number", help: "On the last day of the month before the vest.", cite: "rules:206 Table Sl. 1", required: true }),
+          field({ path: `${p}.ttbr`, label: "SBI TT buying rate (₹ per USD)", type: "number", help: rateHelp(v, "ttbr", v.date), cite: "rules:206 Table Sl. 1", required: true }),
           field({ path: `${p}.perquisiteInr`, label: "Taxable value per employer (₹)", help: "Only if your employer's figure differs: it replaces the calculation." }),
           field({ path: `${p}.sharesWithheld`, label: "Shares withheld or sold for tax", type: "number" })),
       }),
@@ -696,7 +699,7 @@ export function capitalGains() {
     listEditor({
       path: "capitalGains.transactions", addLabel: "Add sale", itemTitle: (t) => {
         const res = results.get(t);
-        return h("span", {}, `${t.description || "Sale"} · `, h("span", { class: res.gain >= 0 ? "pos" : "neg" }, inr(res.gain)), ` · ${res.term === "ST" ? "short" : "long"}-term (${res.category})`, notCounted(t) ? h("span", { class: "warn-text" }, " · not counted") : null);
+        return h("span", {}, `${t.description || "Sale"} · `, h("span", { class: res.gain >= 0 ? "pos" : "neg" }, inr(res.gain)), ` · ${res.term === "ST" ? "short" : "long"}-term${cgLabel(res.category) === res.category ? "" : ` (${cgLabel(res.category)})`}`, notCounted(t) ? h("span", { class: "warn-text" }, " · not counted") : null);
       },
       empty: "No sales yet.",
       blank: CG_BLANK,
@@ -706,20 +709,23 @@ export function capitalGains() {
         return h("div", {}, notCounted(t) ? callout("warn", notCounted(t)) : null,
           grid(field({ path: `${p}.description`, label: "Description", type: "text" }),
             field({ path: `${p}.assetType`, label: "Asset type", type: "select", options: ASSET_TYPES }),
-            field({ path: `${p}.acquired`, label: "Date acquired", type: "date", cite: "act:2(101)" }),
+            t.lot ? null : field({ path: `${p}.acquired`, label: "Date acquired", type: "date", cite: "act:2(101)" }),
             field({ path: `${p}.sold`, label: "Date sold / transferred", type: "date" })),
           foreign ? h("div", {},
-            h("p", { class: "muted" }, "Foreign asset: enter USD amounts with SBI TT buying rates, or rupee amounts directly. Sale: rate on the last day of the month before the sale month. RSU cost: the vest value taxed as perquisite.", citeChips("rules:206 Table Sl. 6; act:73")),
-            grid(field({ path: `${p}.foreign`, label: "Foreign asset", type: "bool" }),
+            h("p", { class: "muted" }, "Foreign asset: enter the dollar amounts and SBI's rates are filled in, or enter rupee amounts directly. For RSU shares the cost is the value already taxed as salary.", citeChips("rules:206 Table Sl. 6; act:73")),
+            grid(lotPicker(p, t), field({ path: `${p}.qty`, label: "Shares sold", type: "number" })),
+            t.lot ? lotCost(t) : null,
+            grid(t.lot ? null : field({ path: `${p}.foreign`, label: "Foreign asset", type: "bool" }),
               field({ path: `${p}.saleFx`, label: "Sale proceeds (USD)", type: "number" }),
-              field({ path: `${p}.saleRate`, label: "TT buying rate for sale (₹/USD)", type: "number" }),
-              field({ path: `${p}.costFx`, label: "Cost (USD)", type: "number" }),
-              field({ path: `${p}.costRate`, label: "TT buying rate for cost (₹/USD)", type: "number" }),
+              field({ path: `${p}.saleRate`, label: "TT buying rate for sale (₹/USD)", type: "number", help: rateHelp(t, "saleRate", t.sold) }),
+              field({ path: `${p}.expensesFx`, label: "Fees on the sale (USD)", type: "number" }),
+              t.lot ? null : field({ path: `${p}.costFx`, label: "Cost (USD)", type: "number" }),
+              t.lot ? null : field({ path: `${p}.costRate`, label: "TT buying rate for cost (₹/USD)", type: "number", help: rateHelp(t, "costRate", t.acquired) }),
               field({ path: `${p}.foreignTaxInr`, label: "Foreign tax paid on this gain (₹)", cite: "rules:76" }),
               abroad ? field({ path: `${p}.receivedInIndia`, label: "Received in India", type: "bool", help: "The sale money came to an account in India first.", cite: "act:5" }) : null)) : null,
           grid(
             field({ path: `${p}.sale`, label: "Sale value (₹)", help: foreign && !t.sale ? `From USD: ${inr(res.sale)}` : null, cite: "act:72(1)" }),
-            field({ path: `${p}.cost`, label: "Cost of acquisition (₹)", help: foreign && !t.cost ? `From USD: ${inr(res.costUsed)}` : null, cite: "act:72(1)(b); act:90" }),
+            t.lot ? null : field({ path: `${p}.cost`, label: "Cost of acquisition (₹)", help: foreign && !t.cost ? `From USD: ${inr(res.costUsed)}` : null, cite: "act:72(1)(b); act:90" }),
             field({ path: `${p}.expenses`, label: "Transfer expenses (brokerage, not STT)", cite: "act:72(1)(a), 72(3)(b)" }),
             field({ path: `${p}.improvement`, label: "Cost of improvement", cite: "act:90(1)" }),
             ["listedEquity", "equityMF"].includes(t.assetType) ? field({ path: `${p}.sttPaid`, label: "STT paid on sale (sold on an Indian exchange)", type: "bool", cite: "act:196(1)(b); act:198(1)(c)" }) : null,
@@ -738,15 +744,49 @@ export function capitalGains() {
       { sub: "From the carry-forward schedule of last year's return." }));
 }
 
+const shortDay = (d) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+// Help under a dollar-rate box: which SBI card it came from, or which day's rate to type.
+export function rateHelp(it, key, date) {
+  const hit = it?.fx?.[key];
+  if (hit && Number(it[key]) === hit[1]) {
+    const want = monthEnd(hit[0].slice(0, 7));
+    return h("span", {}, "Filled in from ", h("a", { href: cardUrl(hit[0]), target: "_blank", rel: "noreferrer" }, `SBI's ${shortDay(hit[0])} rate card`), hit[0] === want ? "." : ` (the archive has no card for ${shortDay(want)}).`, key === "ttbr" ? " Type over it if your employer used another rate." : null);
+  }
+  const ym = monthBefore(date);
+  return ym ? `SBI's TT buying rate for ${shortDay(monthEnd(ym))}${Number(it[key]) ? "" : ". It is filled in by itself once the month is over and its card is available"}.` : "Filled in by itself once the date is entered.";
+}
+// Which vest the sold shares came from. That sets the date and cost, so they always match the vest.
+function lotPicker(p, t) {
+  const r = R(), left = sharesLeft(r, t.id), id = `lot-${t.id}`;
+  const vests = r.rsuVests.filter((v) => v.date && (!t.sold || v.date <= t.sold));
+  if (!vests.length && !t.lot) return null;
+  const opts = vests.map((v) => [v.id, `${shortDay(v.date)} vest: ${left.get(v.id)} at $${v.fmvUsd}`]);
+  return h("div", { class: "field" }, h("label", { for: id }, "Which shares were sold?"),
+    h("select", { id, onchange: (e) => { const lot = e.target.value; store.update((x) => { const s = getPath(x, p); s.lot = lot; s.autoLot = false; if (!lot) Object.assign(s, { acquired: "", cost: 0, costFx: 0, costRate: 0 }); if (lot && !Number(s.qty)) s.qty = left.get(lot); }); } },
+      h("option", { value: "", selected: !t.lot }, "Other shares (type their date and cost)"), opts.map(([v, l]) => h("option", { value: v, selected: t.lot === v }, l))),
+    h("div", { class: "help" }, t.lot && t.autoLot ? "Taken as the earliest vest first. Merrill's realised gain/loss page shows the actual one." : "Your broker's realised gain/loss page shows this."),
+    t.lot && Number(t.qty) > (left.get(t.lot) ?? 0) ? h("div", { class: "req-msg" }, `Only ${left.get(t.lot)} shares of this vest were left to sell.`) : null);
+}
+function lotCost(t) {
+  const v = R().rsuVests.find((x) => x.id === t.lot);
+  if (!v) return null;
+  const own = Number(v.perquisiteInr);
+  return callout(own || Number(t.costRate) ? "info" : "warn", own ? `Cost: ${t.qty || 0} shares at the value your employer taxed on ${shortDay(v.date)} = ${inr(t.cost)}.`
+    : Number(t.costRate) ? `Cost: ${t.qty || 0} shares × $${v.fmvUsd} (price on ${shortDay(v.date)}) × ₹${t.costRate} = ${inr(t.costFx * t.costRate)}. This part was already taxed as salary, so only the rise since then is taxed here.`
+      : `The vest of ${shortDay(v.date)} has no dollar rate yet, so the cost shows as ₹0. Add it on the Salary page.`, " ", citeChips("act:73"));
+}
+
 function vestLots() {
   const r = R();
   if (!r.rsuVests.length) return null;
-  return card("Sell from an RSU vest lot", h("div", { class: "row wrap" }, r.rsuVests.map((v) =>
-    h("button", { class: "btn btn-ghost btn-sm", onclick: () => store.update((x) => {
-      const perShare = rsuPerq(v) / (Number(v.shares) || 1);
-      x.capitalGains.transactions.push({ ...structuredClone(CG_BLANK), id: uid(), description: `${v.symbol || "RSU"} vest ${v.date}`, assetType: "foreignShares", foreign: true, acquired: v.date, sttPaid: false, cost: Math.round(perShare * ((Number(v.shares) || 0) - (Number(v.sharesWithheld) || 0))) });
-      toast("Sale added with cost = vest value. Enter sale details.");
-    }) }, `${v.symbol || "RSU"} ${v.date} (${(Number(v.shares) || 0) - (Number(v.sharesWithheld) || 0)} sh)`))), { sub: "Adds a sale with acquisition date and cost pre-filled from the vest (cost = perquisite value, s.73)." });
+  const left = sharesLeft(r), open = r.rsuVests.filter((v) => v.date && left.get(v.id) > 0);
+  return card("Sold some of your vested shares?", h("div", {},
+    h("div", { class: "row", style: "margin-bottom:.8rem" }, uploadInto(["capitalGains"], "⬆ Upload the trade confirmation (PDF)…"),
+      h("span", { class: "muted" }, "From MyMerrill, or a broker's capital-gains statement. Shares you still hold don't go here.")),
+    open.length ? h("div", { class: "row wrap" }, h("span", { class: "muted" }, "Or add a sale by hand from:"), open.map((v) =>
+      h("button", { class: "btn btn-ghost btn-sm", onclick: () => { store.update((x) => {
+        x.capitalGains.transactions.push({ ...structuredClone(CG_BLANK), id: uid(), description: `${v.symbol || "RSU"} shares sold`, symbol: v.symbol || "", assetType: "foreignShares", foreign: true, sttPaid: false, lot: v.id, qty: left.get(v.id) });
+      }); toast("Sale added with its cost. Enter how many shares you sold, the date and the dollars received."); } }, `${v.symbol || "RSU"} ${shortDay(v.date)} (${left.get(v.id)} left)`))) : null));
 }
 
 async function importZerodha(e) {

@@ -10,6 +10,7 @@
 
 import { getPath, setPath, uid } from "./store.js";
 import { fieldsOf, blankOf, mergeRows, sheetName, pathOf } from "./sheets.js";
+import { fillForeign, monthBefore, monthEnd } from "./foreign.js";
 import { form16ToEmployer, form16Excess } from "./importers/form16.js";
 
 let seq = 0;
@@ -28,10 +29,34 @@ function addChange(key, item, src) {
 }
 
 // Vest documents never carry the rupee rate: say which day's rate is needed (rules:206 Table Sl. 1).
+const longDay = (d) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+const note = (text) => ({ id: cid(), t: "note", text });
+const missingRate = (dates, what) => [...new Set(dates.map((d) => monthEnd(monthBefore(d))))].sort()
+  .map((d) => note(`Still to add: SBI's TT buying rate for ${longDay(d)} (or SBI's last rate before it). Until then ${what}.`));
+const filledRate = (pairs) => [...new Map(pairs.map((p) => [p[0], p])).values()].sort().map(([d, r]) => note(`Dollar rate filled in: ₹${r}, SBI's TT buying rate on its ${longDay(d)} card.`));
 function rateNotes(vests) {
-  const days = new Set(vests.filter((v) => v.date && !Number(v.ttbr) && !Number(v.perquisiteInr))
-    .map((v) => new Date(Date.UTC(Number(v.date.slice(0, 4)), Number(v.date.slice(5, 7)) - 1, 0)).toISOString().slice(0, 10)));
-  return [...days].sort().map((d) => ({ id: cid(), t: "note", text: `Still to add: SBI's TT buying rate for ${new Date(`${d}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })} (or SBI's last rate before it). Until then these vests show as ₹0.` }));
+  return [...filledRate(vests.filter((v) => v.fx?.ttbr).map((v) => v.fx.ttbr)),
+    ...missingRate(vests.filter((v) => v.date && !Number(v.ttbr) && !Number(v.perquisiteInr)).map((v) => v.date), "these vests show as ₹0")];
+}
+
+// A sale from a Merrill trade confirmation. The shares are matched to vests already entered, earliest first (foreign.js).
+export function fromMerrillTrade(t, ret) {
+  if (t.action !== "sold") return { changes: [], notes: [`This confirmation is for shares ${t.action}, not sold, so there is no gain to add.`] };
+  const have = ret.capitalGains?.transactions || [];
+  if (have.some((x) => (t.ref && x.ref === t.ref) || (x.sold === t.sold && x.symbol === t.symbol && Number(x.qty) === t.qty && Number(x.saleFx) === t.gross)))
+    return { changes: [], notes: ["This sale is already in your return, so nothing was added."] };
+  const base = { id: uid(), description: `${t.symbol || t.name || "Foreign shares"} shares sold`, symbol: t.symbol, assetType: "foreignShares", foreign: true, sttPaid: false, sold: t.sold, qty: t.qty, saleFx: t.gross, expensesFx: t.fees, ref: t.ref, autoLot: true };
+  const trial = { rsuVests: structuredClone(ret.rsuVests || []), capitalGains: { transactions: [...structuredClone(have), base] } };
+  fillForeign(trial);
+  const rows = trial.capitalGains.transactions.slice(have.length);
+  const src = `${t.sold}: sold ${t.qty} × $${t.price} = $${t.gross}, fees $${t.fees}`;
+  const changes = rows.map((r) => addChange("capitalGains", r, src));
+  const notes = [...t.warnings];
+  const matched = rows.filter((r) => r.lot), loose = rows.filter((r) => !r.lot);
+  if (matched.length) notes.push(`Matched to the earliest vest with shares left: ${matched.map((r) => `${r.qty} from ${longDay(r.acquired)}`).join(", ")}. The confirmation doesn't say which shares were sold, so check Merrill's realised gain/loss page. You can change the vest on the Capital gains page.`);
+  if (loose.length) notes.push(`${loose.reduce((a, r) => a + Number(r.qty), 0)} of these shares have no matching vest here, so their cost is empty and the whole sale price counts as gain. Add the vest they came from, or type their date and cost on the Capital gains page.`);
+  changes.push(...filledRate(rows.filter((r) => r.fx?.saleRate).map((r) => r.fx.saleRate)), ...missingRate(rows.filter((r) => !Number(r.saleRate)).map((r) => r.sold), "this sale shows as ₹0"));
+  return { changes, notes };
 }
 
 // ------------------------------------------------------------------ from the generic readers (sheets.js)
@@ -76,6 +101,7 @@ export function fromFound(found, ret, { patchHouse } = {}) {
     // carry each row's source through the merge (it compares only the sheet's columns)
     const tagged = { ...imp, rows: imp.rows.map((r) => ({ ...r, __src: typeof r._src === "object" ? Object.values(r._src).join(" · ") : r._src })) };
     const m = mergeRows(imp.key, list, tagged);
+    if (imp.key === "rsuVests") fillForeign({ rsuVests: m.list = structuredClone(m.list) });
     for (const item of m.list.slice(list.length)) {
       const { __src, id, ...rest } = item;
       changes.push(addChange(imp.key, rest, __src));
@@ -211,7 +237,8 @@ export function summarise(c) {
   const it = c.item;
   switch (c.key) {
     case "rsuVests": return `Vest ${it.date || "?"} · ${it.shares || 0} shares × $${it.fmvUsd || 0}${it.sharesWithheld ? ` · ${it.sharesWithheld} withheld` : ""}`;
-    case "capitalGains": return `${it.description || "Sale"} · sold ${it.sold || "?"} · sale ${it.sale || 0} · cost ${it.cost || 0}`;
+    case "capitalGains": if (it.saleFx && !it.sale) return `${it.description || "Sale"} · ${it.qty ? `${it.qty} shares · ` : ""}sold ${it.sold || "?"} for $${it.saleFx} · ${it.costFx ? `cost $${it.costFx} (${it.lot ? "vest" : "bought"} ${it.acquired})` : it.cost ? `cost ₹${it.cost} (vest ${it.acquired})` : "cost not known"}`;
+      return `${it.description || "Sale"} · sold ${it.sold || "?"} · sale ${it.sale || 0} · cost ${it.cost || 0}`;
     case "houseProperties": return `${it.name || "House"} · ${it.use} · ${it.share}%${it.interest ? ` · interest ${it.interest}` : ""}`;
     case "employers": return `${it.name || "Employer"}${it.basic ? ` · basic ${it.basic}` : ""}${it.tds ? ` · TDS ${it.tds}` : ""}`;
     case "foreignIncome": return `${it.country} ${it.type} · ${it.date || "?"} · ${it.grossInr || 0}`;

@@ -29,6 +29,7 @@ test("other host names are refused, and the page may only run its own scripts", 
   assert.match(csp, /script-src 'self';/); assert.match(csp, /default-src 'none'/); assert.ok(!/<script(?![^>]*src=)/.test(fs.readFileSync(path.join(root, "public/index.html"), "utf8")));
   assert.match(JSON.parse((await ask(PORT, "/api/config")).text).disk, /^(on|off|unknown)$/);
   assert.equal((await ask(PORT, "/api/extract", { method: "POST" })).status, 403);
+  assert.equal((await ask(PORT, "/api/sbi-usd")).status, 403);
 });
 test("a PDF password goes to qpdf on standard input, never on a command line", async () => {
   const bin = path.join(tmp, "bin"), log = path.join(tmp, "args"); fs.mkdirSync(bin);
